@@ -1,0 +1,331 @@
+'use strict';
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, clipboard, session } = require('electron');
+const path = require('path');
+
+const { Store } = require('./src/core/store');
+const { VpnApi } = require('./src/core/api');
+const sub = require('./src/core/sub');
+const { buildConfig, DNS_PRESETS } = require('./src/core/config');
+const { Xray } = require('./src/core/xray');
+const { SysProxy } = require('./src/core/sysproxy');
+const { ping } = require('./src/core/ping');
+
+const CABINET_URL = 'https://pvpn.vitrinka.net/app/plans';
+const HIDDEN = process.argv.includes('--hidden');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+
+let win = null, tray = null, quitting = false;
+let store, api, xray, sysproxy, lastBotUrl = '';
+const logBuf = [];
+const S = {
+  status: 'disconnected',   // disconnected | connecting | connected | error
+  error: '', busy: false,
+  servers: [],              // [{ name, ping }]  (полные данные серверов остаются в процессе)
+  list: [],                 // VpnServer[]
+  fromCache: false, loading: false, subInfo: null, activeServer: ''
+};
+
+function log(tag, msg) {
+  const line = `${new Date().toLocaleTimeString('ru-RU')} [${tag}] ${String(msg).slice(0, 500)}`;
+  logBuf.push(line);
+  if (logBuf.length > 300) logBuf.shift();
+  if (win && !win.isDestroyed()) win.webContents.send('log', line);
+}
+
+function publicState() {
+  return {
+    status: S.status, error: S.error, busy: S.busy, loading: S.loading, fromCache: S.fromCache,
+    servers: S.servers, selected: store.get('server'), activeServer: S.activeServer,
+    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo,
+    settings: {
+      dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
+      socksPort: store.get('socksPort'), httpPort: store.get('httpPort'),
+      autostart: store.get('autostart'), startHidden: store.get('startHidden'),
+      autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray')
+    },
+    dnsPresets: DNS_PRESETS.map(p => ({ title: p.title, note: p.note })),
+    xrayAvailable: xray.available(), geoAvailable: xray.geoAvailable(),
+    version: app.getVersion(), windows: process.platform === 'win32'
+  };
+}
+
+function push() {
+  if (win && !win.isDestroyed()) win.webContents.send('state', publicState());
+  updateTray();
+}
+
+// ---------- подписка и серверы ----------
+
+function pickSubscription(subs) {
+  const usable = s => s && s.subscription_url && s.is_active && !s.is_frozen;
+  return subs.find(usable) || subs.find(s => s && s.subscription_url) || null;
+}
+
+function infoOf(s) {
+  if (!s) return null;
+  const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
+  const str = v => (typeof v === 'string' ? v.slice(0, 80) : '');
+  return {
+    name: str(s.plan_name) || str(s.name), endDate: str(s.end_date), daysLeft: num(s.days_left),
+    active: !!s.is_active, frozen: !!(s.is_frozen || s.frozen), lifetime: !!s.is_lifetime,
+    used: num(s.used_traffic_bytes), limit: num(s.traffic_limit_bytes)
+  };
+}
+
+async function loadServers() {
+  const url = store.get('subUrl');
+  if (!url) { S.list = []; S.servers = []; S.subInfo = null; push(); return; }
+  S.loading = true; push();
+  try {
+    const { list, fromCache } = await api.loadServers(url);
+    S.list = list; S.fromCache = fromCache;
+    const old = new Map(S.servers.map(x => [x.name, x.ping]));
+    S.servers = list.map(x => ({ name: x.name, ping: old.has(x.name) ? old.get(x.name) : null }));
+    if (!list.some(x => x.name === store.get('server'))) store.set({ server: list[0].name });
+    log('sub', `серверов: ${list.length}${fromCache ? ' (из сохранённой копии)' : ''}`);
+  } finally { S.loading = false; push(); }
+}
+
+async function syncAccount() {
+  const subs = await api.subscriptions();
+  const s = pickSubscription(subs);
+  S.subInfo = infoOf(s);
+  if (s && s.subscription_url !== store.get('subUrl')) store.set({ subUrl: s.subscription_url, subRaw: '', subAt: 0 });
+  if (!s) { S.list = []; S.servers = []; log('sub', 'в кабинете нет подписок'); push(); return; }
+  await loadServers();
+}
+
+async function pingAll() {
+  const items = S.list.map((s, i) => ({ s, i, ep: sub.endpoint(s) }));
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const it = items[next++];
+      const v = it.ep ? await ping(it.ep[0], it.ep[1]) : -1;
+      if (S.servers[it.i] && S.servers[it.i].name === it.s.name) { S.servers[it.i].ping = v; push(); }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+// ---------- подключение ----------
+
+function fail(msg) { S.status = 'error'; S.error = msg; S.activeServer = ''; log('vpn', msg.split('\n')[0]); push(); }
+
+async function connect() {
+  if (S.busy || S.status === 'connected') return;
+  S.busy = true; S.error = ''; S.status = 'connecting'; push();
+  try {
+    if (!sysproxy.supported()) throw new Error('Подключение работает только в Windows');
+    if (!S.list.length) await loadServers();
+    if (!S.list.length) throw new Error('Нет серверов: добавьте подписку');
+    const server = S.list.find(x => x.name === store.get('server')) || S.list[0];
+    const opts = {
+      dns: store.get('dns'), ipv6: store.get('ipv6'), fragment: store.get('fragment'),
+      bypassRu: store.get('bypassRu'), geoAvailable: xray.geoAvailable(),
+      socksPort: store.get('socksPort'), httpPort: store.get('httpPort')
+    };
+    await xray.start(buildConfig(server, opts), opts.httpPort);
+    try {
+      await sysproxy.enable(opts.httpPort);
+    } catch (e) {
+      await xray.stop();
+      throw new Error('Не удалось включить системный прокси: ' + e.message);
+    }
+    S.status = 'connected'; S.activeServer = server.name;
+    log('vpn', `подключено: ${server.name}`);
+  } catch (e) {
+    try { await xray.stop(); await sysproxy.restore(); } catch (e2) { /* уже остановлено */ }
+    fail(e.message || String(e));
+  } finally { S.busy = false; push(); }
+}
+
+async function disconnect(silent) {
+  if (S.busy && !silent) return;
+  S.busy = true; push();
+  try {
+    await xray.stop();
+    await sysproxy.restore();
+  } catch (e) { log('vpn', 'ошибка при отключении: ' + e.message); }
+  S.status = 'disconnected'; S.activeServer = ''; S.busy = false;
+  if (!silent) log('vpn', 'отключено');
+  push();
+}
+
+// ---------- IPC ----------
+
+const handle = (ch, fn) => ipcMain.handle(ch, async (_e, ...args) => {
+  try { return { ok: true, data: await fn(...args) }; }
+  catch (e) { log('err', `${ch}: ${e.message}`); return { ok: false, error: e.message || String(e) }; }
+});
+
+function validBool(v) { return v === true || v === false; }
+function validPort(v) { return Number.isInteger(v) && v >= 1024 && v <= 65535; }
+
+function setupIpc() {
+  handle('state:get', () => publicState());
+  handle('log:get', () => logBuf.slice());
+  handle('log:copy', () => { clipboard.writeText(logBuf.join('\n')); });
+
+  handle('auth:email', async (email, password) => {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) throw new Error('Введите почту и пароль');
+    await api.loginEmail(email.trim(), password);
+    log('auth', 'вход выполнен');
+    try { await syncAccount(); } finally { push(); }   // вход уже выполнен, даже если подписку получить не удалось
+  });
+  handle('auth:tgStart', async () => {
+    const j = await api.startTelegramLogin();
+    const url = String(j.bot_url || '');
+    const okUrl = /^https:\/\/(t\.me|telegram\.me)\//.test(url) || url.startsWith('tg://');
+    lastBotUrl = okUrl ? url : '';
+    if (okUrl) shell.openExternal(url).catch(() => {});
+    return { pollId: String(j.poll_id || ''), number: j.number == null ? null : Number(j.number), expiresIn: Number(j.expires_in) || 300, botUrl: okUrl ? url : '' };
+  });
+  handle('auth:tgReopen', () => { if (lastBotUrl) return shell.openExternal(lastBotUrl); });
+  handle('auth:tgPoll', async pollId => {
+    const st = await api.pollTelegramLogin(pollId);
+    if (st === 'confirmed') {
+      log('auth', 'вход через Telegram выполнен');
+      try { await syncAccount(); } finally { push(); }
+    }
+    return st;
+  });
+  handle('auth:manual', async url => {
+    const u = String(url || '').trim();
+    let p; try { p = new URL(u); } catch (e) { throw new Error('Это не похоже на ссылку'); }
+    if (p.protocol !== 'https:' && p.protocol !== 'http:') throw new Error('Ссылка должна начинаться с https://');
+    store.set({ subUrl: u, subRaw: '', subAt: 0, server: '' });
+    S.subInfo = null;
+    try { await loadServers(); } catch (e) { store.set({ subUrl: '' }); S.list = []; S.servers = []; push(); throw e; }
+  });
+  handle('auth:logout', async () => {
+    await disconnect(true);
+    api.logout(); S.list = []; S.servers = []; S.subInfo = null; S.status = 'disconnected'; S.error = '';
+    push();
+  });
+
+  handle('sub:refresh', async () => { if (api.loggedIn()) await syncAccount(); else await loadServers(); });
+  handle('servers:select', name => {
+    if (!S.list.some(x => x.name === name)) throw new Error('Такого сервера нет');
+    store.set({ server: name }); push();
+  });
+  handle('servers:ping', () => { pingAll().catch(() => {}); });
+
+  handle('vpn:connect', () => connect());
+  handle('vpn:disconnect', () => disconnect());
+
+  handle('settings:set', patch => {
+    if (!patch || typeof patch !== 'object') return;
+    const next = {};
+    if (Number.isInteger(patch.dns) && patch.dns >= 0 && patch.dns < DNS_PRESETS.length) next.dns = patch.dns;
+    for (const k of ['fragment', 'ipv6', 'bypassRu', 'autostart', 'startHidden', 'autoConnect', 'closeToTray']) if (validBool(patch[k])) next[k] = patch[k];
+    const sp = patch.socksPort !== undefined ? patch.socksPort : store.get('socksPort');
+    const hp = patch.httpPort !== undefined ? patch.httpPort : store.get('httpPort');
+    if (patch.socksPort !== undefined || patch.httpPort !== undefined) {
+      if (!validPort(sp) || !validPort(hp)) throw new Error('Порт должен быть числом от 1024 до 65535');
+      if (sp === hp) throw new Error('Порты SOCKS и HTTP должны отличаться');
+      next.socksPort = sp; next.httpPort = hp;
+    }
+    store.set(next);
+    if ('autostart' in next && app.isPackaged) app.setLoginItemSettings({ openAtLogin: next.autostart, args: ['--hidden'] });
+    push();
+  });
+  handle('external:cabinet', () => shell.openExternal(CABINET_URL));
+}
+
+// ---------- окно и трей ----------
+
+function showWindow() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 440, height: 720, minWidth: 380, minHeight: 560, show: false,
+    backgroundColor: '#0e1318', autoHideMenuBar: true, title: 'PharmShop VPN',
+    icon: path.join(__dirname, 'build', 'tray.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false
+    }
+  });
+  win.setMenu(null);
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.once('ready-to-show', () => { if (!(HIDDEN || store.get('startHidden')) || !app.isPackaged) win.show(); });
+  win.on('close', e => {
+    if (!quitting && store.get('closeToTray')) { e.preventDefault(); win.hide(); }
+  });
+  win.on('session-end', () => { xray.stopSync(); sysproxy.restoreSync(); });
+  win.webContents.on('did-finish-load', push);
+}
+
+function updateTray() {
+  if (!tray) return;
+  const on = S.status === 'connected';
+  tray.setToolTip(on ? `PharmShop VPN: подключено (${S.activeServer})` : 'PharmShop VPN: отключено');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Открыть', click: showWindow },
+    { label: on ? 'Отключить' : 'Подключить', enabled: !S.busy && (on || S.list.length > 0), click: () => (on ? disconnect() : connect()) },
+    { type: 'separator' },
+    { label: 'Выход', click: () => { quitting = true; app.quit(); } }
+  ]));
+}
+
+function createTray() {
+  const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'tray.png'));
+  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
+  tray.on('click', showWindow);
+  updateTray();
+}
+
+// ---------- запуск ----------
+
+app.on('second-instance', showWindow);
+
+app.whenReady().then(async () => {
+  const ud = app.getPath('userData');
+  store = new Store(ud, safeStorage);
+  api = new VpnApi(store, log);
+  const res = process.resourcesPath;
+  xray = new Xray([path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || ''], path.join(ud, 'run'));
+  sysproxy = new SysProxy(ud);
+
+  // политика безопасности: ни разрешений, ни внешних загрузок
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|devtools|chrome-extension):/.test(d.url) }));
+
+  xray.on('line', l => log('xray', l));
+  xray.on('exit', async ({ code, expected }) => {
+    if (expected) return;
+    log('xray', `ядро завершилось (код ${code})`);
+    try { await sysproxy.restore(); } catch (e) { /* ничего */ }
+    if (S.status === 'connected' || S.status === 'connecting') fail('Ядро Xray неожиданно остановилось.\n' + xray.lastLines());
+  });
+
+  // прошлый запуск мог завершиться аварийно с включённым прокси
+  if (sysproxy.hasBackup()) { await sysproxy.restore().catch(() => {}); log('proxy', 'восстановлены настройки прокси после аварийного завершения'); }
+
+  setupIpc();
+  createWindow();
+  createTray();
+  if (!xray.available()) log('xray', 'xray.exe не найден');
+
+  if (store.get('subUrl')) {
+    // сразу показываем сохранённый список, свежий подтягиваем в фоне
+    try {
+      const cached = store.get('subRaw');
+      if (cached) {
+        S.list = sub.parse(cached); S.fromCache = true;
+        S.servers = S.list.map(x => ({ name: x.name, ping: null }));
+        push();
+      }
+    } catch (e) { /* копия повреждена */ }
+    (api.loggedIn() ? syncAccount() : loadServers())
+      .catch(e => log('sub', e.message))
+      .finally(() => { if (store.get('autoConnect') && S.list.length) connect(); });
+  }
+});
+
+app.on('before-quit', () => { quitting = true; xray && xray.stopSync(); sysproxy && sysproxy.restoreSync(); });
+app.on('window-all-closed', () => { /* остаёмся в трее */ });

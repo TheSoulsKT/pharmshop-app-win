@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PharmShop VPN</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>PharmShop VPN</div>
+  <div class="hdr-actions">
+    <button id="btn-settings" class="icon-btn" title="Настройки" aria-label="Настройки">⚙</button>
+  </div>
+</header>
+
+<main>
+  <!-- вход -->
+  <section id="view-login" hidden>
+    <h1>Вход</h1>
+    <p class="muted">Войдите в личный кабинет VPN или вставьте ссылку подписки.</p>
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="tg">Telegram</button>
+      <button class="tab" data-tab="mail">Почта</button>
+      <button class="tab" data-tab="url">Ссылка</button>
+    </div>
+
+    <div class="pane" id="pane-tg">
+      <button id="tg-start" class="btn primary wide">Войти через Telegram</button>
+      <div id="tg-wait" hidden>
+        <p>Откройте бота в Telegram и подтвердите вход.</p>
+        <p id="tg-number" class="code"></p>
+        <div class="row">
+          <button id="tg-reopen" class="btn">Открыть бота снова</button>
+          <button id="tg-cancel" class="btn ghost">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <form class="pane" id="pane-mail" hidden autocomplete="on">
+      <label>Почта<input id="in-email" type="email" autocomplete="username" spellcheck="false"></label>
+      <label>Пароль<input id="in-pass" type="password" autocomplete="current-password"></label>
+      <button id="mail-go" type="submit" class="btn primary wide">Войти</button>
+      <p class="hint">Регистрация и сброс пароля — на сайте личного кабинета.</p>
+    </form>
+
+    <form class="pane" id="pane-url" hidden>
+      <label>Ссылка подписки<input id="in-url" type="text" placeholder="https://…" spellcheck="false"></label>
+      <button id="url-go" type="submit" class="btn primary wide">Добавить</button>
+      <p class="hint">Ссылку можно скопировать в кабинете: раздел «Подписки».</p>
+    </form>
+
+    <div id="login-err" class="err" hidden></div>
+    <button id="btn-cabinet-login" class="link">Открыть личный кабинет на сайте</button>
+  </section>
+
+  <!-- главный экран -->
+  <section id="view-main" hidden>
+    <div class="hero">
+      <button id="connect" class="power" aria-label="Подключить">
+        <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true"><path d="M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div id="status" class="status">Отключено</div>
+      <div id="status-sub" class="muted"></div>
+    </div>
+
+    <div id="main-err" class="err" hidden></div>
+    <div id="warn-core" class="warn" hidden>Не найден xray.exe — подключение невозможно. Переустановите приложение.</div>
+    <div id="warn-os" class="warn" hidden>Подключение работает только в Windows. Здесь доступен просмотр серверов.</div>
+
+    <div id="subcard" class="card" hidden>
+      <div class="row between"><b id="sub-name"></b><span id="sub-badge" class="badge"></span></div>
+      <div id="sub-line" class="muted"></div>
+      <div id="sub-bar" class="bar" hidden><i></i></div>
+      <div id="sub-traffic" class="muted small"></div>
+    </div>
+
+    <div class="row between list-head">
+      <h2>Серверы <span id="cache-note" class="muted small"></span></h2>
+      <div>
+        <button id="btn-ping" class="btn small">Пинг</button>
+        <button id="btn-refresh" class="btn small">Обновить</button>
+      </div>
+    </div>
+    <ul id="servers" class="servers"></ul>
+    <div id="empty" class="muted" hidden>
+      Серверов нет. Для работы нужна действующая подписка.
+      <button id="btn-cabinet-main" class="link">Открыть личный кабинет</button>
+    </div>
+  </section>
+
+  <!-- настройки -->
+  <section id="view-settings" hidden>
+    <div class="row between"><h1>Настройки</h1><button id="btn-back" class="btn small">Назад</button></div>
+    <div id="apply-note" class="warn" hidden>Изменения применятся при следующем подключении.</div>
+
+    <label>DNS ядра (если подписка не задаёт свой)
+      <select id="set-dns"></select>
+    </label>
+    <label class="check"><input type="checkbox" id="set-fragment"><span>Обход DPI: дробить ClientHello <small>(экспериментально)</small></span></label>
+    <label class="check"><input type="checkbox" id="set-ipv6"><span>Разрешить IPv6 <small>(по умолчанию заблокирован, чтобы не было утечек)</small></span></label>
+    <label class="check"><input type="checkbox" id="set-ru"><span>Российские сайты напрямую <small id="ru-hint"></small></span></label>
+    <hr>
+    <label class="check"><input type="checkbox" id="set-auto"><span>Запускать вместе с Windows</span></label>
+    <label class="check"><input type="checkbox" id="set-hidden"><span>Запускать свёрнутым в трей</span></label>
+    <label class="check"><input type="checkbox" id="set-autoconn"><span>Подключаться при запуске</span></label>
+    <label class="check"><input type="checkbox" id="set-tray"><span>Крестик сворачивает в трей</span></label>
+    <hr>
+    <div class="row">
+      <label class="half">SOCKS-порт<input id="set-socks" type="number" min="1024" max="65535"></label>
+      <label class="half">HTTP-порт<input id="set-http" type="number" min="1024" max="65535"></label>
+    </div>
+    <button id="btn-ports" class="btn">Сохранить порты</button>
+    <div id="set-err" class="err" hidden></div>
+    <hr>
+    <div class="row">
+      <button id="btn-logs" class="btn">Журнал</button>
+      <button id="btn-cabinet-set" class="btn">Личный кабинет</button>
+      <button id="btn-logout" class="btn danger">Выйти</button>
+    </div>
+    <pre id="logbox" hidden></pre>
+    <div id="logbtns" class="row" hidden><button id="btn-copylog" class="btn small">Скопировать журнал</button></div>
+    <p id="ver" class="muted small"></p>
+  </section>
+</main>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+{
+  "name": "pharmshop-vpn-win",
+  "version": "1.0.0",
+  "description": "PharmShop VPN для Windows (клиент Xray)",
+  "main": "main.js",
+  "author": "PharmShop",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js && node test/xray.test.js",
+    "dist": "electron-builder --win nsis portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ru.pharmshop.vpn",
+    "productName": "PharmShop VPN",
+    "executableName": "PharmShopVPN",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "src/**/*", "renderer/**/*", "build/tray.png", "package.json"],
+    "extraResources": [{ "from": "resources/xray", "to": "xray", "filter": ["**/*"] }],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": ["nsis", "portable"],
+      "requestedExecutionLevel": "asInvoker",
+      "artifactName": "PharmShopVPN-${version}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PharmShop VPN"
+    }
+  }
+}
