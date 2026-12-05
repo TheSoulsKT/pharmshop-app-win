@@ -61,6 +61,7 @@
 
     <div id="modes"></div>
     <p id="mode-hint" class="hint center"></p>
+    <button id="btn-vpnset" class="btn wide vpnset" type="button"><span id="vpnset-ic"></span>Настройки VPN</button>
     <div id="warn-tun" class="warn" hidden></div>
 
     <div id="main-err" class="err" hidden></div>
@@ -88,13 +89,11 @@
     <div id="empty" hidden></div>
   </section>
 
-  <!-- настройки -->
-  <section id="view-settings" hidden>
-    <div class="row between"><h1>Настройки</h1><button id="btn-back" class="btn small">Назад</button></div>
-    <div id="apply-note" class="warn" hidden>Изменения применятся при следующем подключении.</div>
+  <!-- настройки VPN -->
+  <section id="view-vpn" hidden>
+    <div class="row between"><h1>Настройки VPN</h1><button id="btn-vpn-back" class="btn small">Назад</button></div>
+    <div id="apply-note-vpn" class="warn" hidden>Изменения применятся при следующем подключении.</div>
 
-    <div class="sec-title">Оформление</div>
-    <div id="appearance"></div>
     <div class="sec-title">Подключение</div>
     <label>DNS ядра (если подписка не задаёт свой)
       <select id="set-dns"></select>
@@ -102,6 +101,22 @@
     <label class="check"><input type="checkbox" id="set-fragment"><span>Обход DPI: дробить ClientHello <small>(экспериментально)</small></span></label>
     <label class="check"><input type="checkbox" id="set-ipv6"><span>Разрешить IPv6 <small>(по умолчанию заблокирован, чтобы не было утечек)</small></span></label>
     <label class="check"><input type="checkbox" id="set-ru"><span>Российские сайты напрямую <small id="ru-hint"></small></span></label>
+    <div class="sec-title">Порты</div>
+    <div class="row">
+      <label class="half">SOCKS-порт<input id="set-socks" type="number" min="1024" max="65535"></label>
+      <label class="half">HTTP-порт<input id="set-http" type="number" min="1024" max="65535"></label>
+    </div>
+    <button id="btn-ports" class="btn">Сохранить порты</button>
+    <div id="vpn-err" class="err" hidden></div>
+  </section>
+
+  <!-- настройки -->
+  <section id="view-settings" hidden>
+    <div class="row between"><h1>Настройки</h1><button id="btn-back" class="btn small">Назад</button></div>
+    <div id="apply-note" class="warn" hidden>Изменения применятся при следующем подключении.</div>
+
+    <div class="sec-title">Оформление</div>
+    <div id="appearance"></div>
     <div class="sec-title">Обновления</div>
     <div id="upd-box"></div>
     <label class="check"><input type="checkbox" id="set-updauto"><span>Проверять обновления автоматически <small>Раз в 6 часов, из GitHub</small></span></label>
@@ -110,12 +125,6 @@
     <label class="check"><input type="checkbox" id="set-hidden"><span>Запускать свёрнутым в трей</span></label>
     <label class="check"><input type="checkbox" id="set-autoconn"><span>Подключаться при запуске</span></label>
     <label class="check"><input type="checkbox" id="set-tray"><span>Крестик сворачивает в трей</span></label>
-    <hr>
-    <div class="row">
-      <label class="half">SOCKS-порт<input id="set-socks" type="number" min="1024" max="65535"></label>
-      <label class="half">HTTP-порт<input id="set-http" type="number" min="1024" max="65535"></label>
-    </div>
-    <button id="btn-ports" class="btn">Сохранить порты</button>
     <div id="set-err" class="err" hidden></div>
     <hr>
     <div id="set-tiles"></div>

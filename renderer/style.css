@@ -231,3 +231,7 @@ html[data-anim="0"] *, html[data-anim="0"] *::before, html[data-anim="0"] *::aft
 .wave-ch { display: inline-block; color: var(--text); } .wave-ch.acc { color: var(--accent); }
 .splash-tag { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; letter-spacing: .25em; color: var(--accent); padding: 5px 12px 5px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 47%, transparent); }
 .splash-hint { position: absolute; bottom: 40px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--mute); }
+
+.vpnset { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 6px; color: var(--muted); }
+.vpnset:hover:not(:disabled) { color: var(--text); }
+.vpnset svg { flex: none; }

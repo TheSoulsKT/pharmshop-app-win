@@ -3,7 +3,7 @@
 
 const $ = id => document.getElementById(id);
 let st = null;
-let screen = 'auto';          // auto | settings
+let screen = 'auto';          // auto | settings | vpn
 let tgTimer = null;
 let logsOpen = false;
 let subKey = '';
@@ -52,14 +52,15 @@ function render() {
   if (!st) return;
   const needLogin = !st.hasSub && !st.loggedIn;
   show('btn-settings', !needLogin);
-  show('view-login', screen !== 'settings' && needLogin);
-  show('view-main', screen !== 'settings' && !needLogin);
+  show('view-login', needLogin);
+  show('view-main', screen === 'auto' && !needLogin);
   show('view-settings', screen === 'settings' && !needLogin);
-  if (screen === 'settings' && needLogin) screen = 'auto';
-  if (needLogin && screen !== 'settings') {
+  show('view-vpn', screen === 'vpn' && !needLogin);
+  if (screen !== 'auto' && needLogin) screen = 'auto';
+  if (needLogin) {
     loginHold.show('login|' + themeKey(), () => Hero.make({ cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram или по почте. Ключ подписки появится здесь', stats: [] }));
   }
-  if (!needLogin) { renderMain(); renderUpdate(); if (screen === 'settings') renderSettings(); }
+  if (!needLogin) { renderMain(); renderUpdate(); if (screen !== 'auto') renderSettings(); }
 }
 
 const MODE_LABEL = { system: 'системный прокси', tun: 'TUN', proxy: 'только прокси' };
@@ -223,7 +224,7 @@ function renderSettings() {
   if (document.activeElement !== $('set-socks')) $('set-socks').value = c.socksPort;
   if (document.activeElement !== $('set-http')) $('set-http').value = c.httpPort;
   $('set-updauto').checked = c.autoUpdate;
-  show('apply-note', st.status === 'connected');
+  show('apply-note', st.status === 'connected'); show('apply-note-vpn', st.status === 'connected');
   $('ver').textContent = `Версия ${st.version}`;
 }
 
@@ -275,13 +276,16 @@ function setTab(name) {
 }
 
 async function saveSetting(patch) {
-  try { await call(window.vpn.setSettings, patch); setErr('set-err', ''); } catch (e) { setErr('set-err', e.message); }
+  const id = screen === 'vpn' ? 'vpn-err' : 'set-err';
+  try { await call(window.vpn.setSettings, patch); setErr(id, ''); } catch (e) { setErr(id, e.message); }
 }
 
 function bind() {
   $('connect').addEventListener('click', toggleConnect);
   $('btn-settings').addEventListener('click', () => { screen = screen === 'settings' ? 'auto' : 'settings'; render(); });
   $('btn-back').addEventListener('click', () => { screen = 'auto'; render(); });
+  $('btn-vpnset').addEventListener('click', () => { screen = 'vpn'; render(); });
+  $('btn-vpn-back').addEventListener('click', () => { screen = 'auto'; render(); });
 
   $('tg-start').addEventListener('click', startTg);
   $('tg-cancel').addEventListener('click', stopTg);
@@ -351,6 +355,7 @@ function buildAppearance() {
 
 (async function init() {
   $('btn-settings').appendChild(Ic.icon('GEAR', 20));
+  $('vpnset-ic').appendChild(Ic.icon('GEAR', 18));
   $('connect-ic').appendChild(Ic.icon('POWER', 20));
   heroHold = Hero.holder(); $('hero-box').appendChild(heroHold);
   loginHold = Hero.holder(); $('login-hero').appendChild(loginHold);
