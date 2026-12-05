@@ -71,7 +71,8 @@
       {
         "provider": "github",
         "owner": "TheSoulsKT",
-        "repo": "pharmshop-app-win"
+        "repo": "pharmshop-app-win",
+        "releaseType": "release"
       }
     ],
     "portable": {

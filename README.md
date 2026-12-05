@@ -20,7 +20,7 @@
 2. Откройте **Actions → Build Windows (.exe) → Run workflow**.
 3. Через несколько минут в **Artifacts** появится `PharmShopVPN-windows`: установщик `PharmShopVPN-1.0.0-nsis.exe` и портативный `PharmShopVPN-1.0.0-portable.exe`.
 
-Если запустить сборку по тегу (`git tag v1.0.0 && git push --tags`), файлы ещё и попадут в Releases.
+Сборка по тегу (`git tag v1.0.0 && git push --tags`) или повышение версии в `main` публикует файлы в Releases, см. «Как выпустить обновление».
 
 Локально на Windows: положите в `resources/xray/` файлы `xray.exe`, `geoip.dat`, `geosite.dat` (из `Xray-windows-64.zip`), `tun2socks.exe` (из релиза [tun2socks](https://github.com/xjasonlyu/tun2socks), `tun2socks-windows-amd64.zip`) и `wintun.dll` (с [wintun.net](https://www.wintun.net/), папка `wintun/bin/amd64`), затем:
 
@@ -100,8 +100,8 @@ test/                      тесты (npm test)
 - **Portable и запуск из исходников**: сами обновиться не могут, плашка ведёт на страницу релиза.
 
 ### Как выпустить обновление
-1. Закоммитить изменения.
-2. Создать тег: `git tag v1.1.0 && git push origin v1.1.0`.
-3. Workflow `Build Windows` возьмёт версию из тега, соберёт приложение и приложит к релизу `*.exe`, `*.blockmap` и `latest.yml`. **Без `latest.yml` установленные копии обновление не увидят.**
+Ничего делать не нужно: **любой push в `main`** (кроме правок только `.md`) сам собирает приложение и выпускает релиз. Версия считается автоматически: `МАЖОР.МИНОР` из `package.json` плюс номер запуска (1.0.1, 1.0.2, …). Чтобы сменить мажор или минор, поменяйте `version` в `package.json`, например на `1.1.0`.
+
+Workflow `Build & Release Windows` прогонит тесты, соберёт установщик и portable и опубликует в Release `*.exe`, `*.blockmap` и `latest.yml`. **Без `latest.yml` установленные копии обновление не увидят.** Тег `vX.Y.Z` тоже работает и задаёт версию вручную. Запуск вручную (Run workflow) только собирает файлы в Artifacts.
 
 Репозиторий должен быть публичным (для приватного потребовался бы токен внутри приложения).
