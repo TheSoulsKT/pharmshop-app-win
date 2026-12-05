@@ -195,3 +195,6 @@ html[data-anim="0"] *, html[data-anim="0"] *::before, html[data-anim="0"] *::aft
 .upd-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .upd-notes { white-space: pre-wrap; max-height: 64px; overflow: hidden; }
 .err-text { color: var(--red); }
+
+.core-warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.core-warn span { flex: 1; white-space: pre-wrap; }

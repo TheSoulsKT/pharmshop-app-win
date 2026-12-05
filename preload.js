@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('vpn', {
   disconnect: () => inv('vpn:disconnect'),
   setSettings: p => inv('settings:set', p),
   openCabinet: () => inv('external:cabinet'),
+  coreDownload: () => inv('core:download'),
   updCheck: () => inv('update:check'),
   updDownload: () => inv('update:download'),
   updInstall: () => inv('update:install'),

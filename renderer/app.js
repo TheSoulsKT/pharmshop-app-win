@@ -71,11 +71,22 @@ function renderMain() {
   $('modes').classList.toggle('locked', st.busy || s === 'connected');
   $('mode-hint').textContent = modeHint();
   const wt = $('warn-tun');
-  if (st.mode === 'tun' && st.windows && !st.tunAvailable) { wt.textContent = 'В этой сборке нет tun2socks.exe и wintun.dll — режим TUN недоступен. Переустановите приложение или выберите другой режим.'; wt.hidden = false; }
-  else if (st.mode === 'tun' && st.windows && !st.isAdmin && s !== 'connected') { wt.textContent = 'При подключении Windows запросит права администратора, приложение перезапустится и подключится само.'; wt.hidden = false; }
+  // нехватку компонентов TUN показывает блок докачки (warn-core)
+  if (st.mode === 'tun' && st.windows && !st.isAdmin && s !== 'connected') { wt.textContent = 'При подключении Windows запросит права администратора, приложение перезапустится и подключится само.'; wt.hidden = false; }
   else wt.hidden = true;
   setErr('main-err', s === 'error' ? st.error : '');
-  show('warn-core', !st.xrayAvailable);
+  const needTun = st.mode === 'tun' && st.windows && !st.tunAvailable;
+  const core = st.core || { status: 'idle' };
+  const showCore = st.windows && (!st.xrayAvailable || needTun) && !(core.status === 'done' && !core.error);
+  show('warn-core', showCore);
+  if (showCore) {
+    const what = !st.xrayAvailable ? 'ядро Xray' : 'компоненты TUN (tun2socks, wintun)';
+    $('core-text').textContent = core.status === 'working' ? `Скачиваем компоненты… ${core.text || ''}`
+      : core.status === 'error' ? `Не удалось скачать ${what}: ${core.error}`
+      : core.error ? core.error : `Не найдено: ${what}. Их можно скачать с GitHub.`;
+    $('core-btn').hidden = core.status === 'working';
+    $('core-btn').textContent = core.status === 'error' ? 'Повторить' : 'Скачать';
+  }
   show('warn-os', !st.windows);
 
   // подписка
@@ -241,6 +252,7 @@ function bind() {
   $('pane-url').addEventListener('submit', e => { e.preventDefault(); loginWith(() => call(window.vpn.manualUrl, $('in-url').value).then(() => { $('in-url').value = ''; }), $('url-go'), 'login-err'); });
   for (const id of ['btn-cabinet-login']) $(id).addEventListener('click', () => call(window.vpn.openCabinet).catch(e => toast(e.message)));
 
+  $('core-btn').addEventListener('click', () => call(window.vpn.coreDownload).catch(e => toast(e.message)));
   $('btn-ping').addEventListener('click', () => call(window.vpn.pingAll).catch(e => toast(e.message)));
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
 

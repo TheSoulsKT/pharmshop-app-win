@@ -12,9 +12,10 @@ const { SysProxy } = require('./src/core/sysproxy');
 const { ping } = require('./src/core/ping');
 const { Tun, isAdmin } = require('./src/core/tun');
 const { Updater } = require('./src/core/updater');
+const { ensureCore } = require('./src/core/fetchcore');
 
 // проверка и загрузка обновлений идёт из главного процесса только с GitHub; страницам окна по-прежнему всё внешнее запрещено их CSP
-const GITHUB_RE = /^https:\/\/(api\.github\.com|github\.com|[a-z0-9-]+\.githubusercontent\.com)\//;
+const GITHUB_RE = /^https:\/\/(api\.github\.com|github\.com|[a-z0-9-]+\.githubusercontent\.com|www\.wintun\.net)\//;
 const CABINET_URL = 'https://pvpn.vitrinka.net/app/plans';
 const HIDDEN = process.argv.includes('--hidden');
 
@@ -23,7 +24,7 @@ let haveLock = app.requestSingleInstanceLock();
 if (!haveLock && !RELAUNCHED) { app.quit(); process.exit(0); }
 
 let win = null, tray = null, quitting = false;
-let store, api, xray, sysproxy, tun, upd, lastBotUrl = '';
+let store, api, xray, sysproxy, tun, upd, coreDir, lastBotUrl = '';
 const MODES = ['system', 'tun', 'proxy'];
 const logBuf = [];
 const S = {
@@ -31,6 +32,7 @@ const S = {
   error: '', busy: false,
   servers: [],              // [{ name, ping }]  (полные данные серверов остаются в процессе)
   list: [],                 // VpnServer[]
+  core: { status: 'idle', text: '', error: '' },   // докачка ядра и TUN-компонентов
   fromCache: false, loading: false, subInfo: null, activeServer: '', activeMode: '', isAdmin: false
 };
 
@@ -53,7 +55,7 @@ function publicState() {
       autostart: store.get('autostart'), startHidden: store.get('startHidden'),
       autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray'), autoUpdate: store.get('autoUpdate')
     },
-    update: upd ? upd.state : null,
+    update: upd ? upd.state : null, core: S.core,
     dnsPresets: DNS_PRESETS.map(p => ({ title: p.title, note: p.note })),
     xrayAvailable: xray.available(), geoAvailable: xray.geoAvailable(),
     version: app.getVersion(), windows: process.platform === 'win32'
@@ -63,6 +65,35 @@ function publicState() {
 function push() {
   if (win && !win.isDestroyed()) win.webContents.send('state', publicState());
   updateTray();
+}
+
+// ---------- докачка ядра ----------
+
+async function downloadCore() {
+  if (process.platform !== 'win32' || S.core.status === 'working') return;
+  const need = { xray: !xray.available(), tun: !tun.available() };
+  if (!need.xray && !need.tun) return;
+  const set = p => { Object.assign(S.core, p); push(); };
+  set({ status: 'working', text: 'Подготовка…', error: '' });
+  const hdr = { 'User-Agent': 'PharmShopVPN', Accept: 'application/vnd.github+json' };
+  const fetchOk = async url => {
+    const r = await net.fetch(url, { headers: hdr, signal: AbortSignal.timeout(120000) });
+    if (!r.ok) throw new Error(`${new URL(url).host}: ответ ${r.status}`);
+    return r;
+  };
+  try {
+    const { notes } = await ensureCore({
+      dir: coreDir, need, log,
+      onStep: text => set({ text }),
+      get: async url => Buffer.from(await (await fetchOk(url)).arrayBuffer()),
+      getJson: async url => (await fetchOk(url)).json()
+    });
+    log('core', notes.length ? 'докачка завершена с замечаниями: ' + notes.join('; ') : 'докачка завершена');
+    set({ status: 'done', text: '', error: notes.join('\n') });
+  } catch (e) {
+    log('core', 'докачка не удалась: ' + e.message);
+    set({ status: 'error', text: '', error: e.message });
+  }
 }
 
 // ---------- подписка и серверы ----------
@@ -279,6 +310,7 @@ function setupIpc() {
     if ('autostart' in next && app.isPackaged) app.setLoginItemSettings({ openAtLogin: next.autostart, args: ['--hidden'] });
     push();
   });
+  handle('core:download', () => { downloadCore(); });
   handle('update:check', () => { upd.check(); });
   handle('update:download', () => { upd.download(); });
   handle('update:install', () => { if (!upd.install()) throw new Error('Обновление ещё не скачано'); });
@@ -344,9 +376,10 @@ app.whenReady().then(async () => {
   store = new Store(ud, safeStorage);
   api = new VpnApi(store, log);
   const res = process.resourcesPath;
-  xray = new Xray([path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || ''], path.join(ud, 'run'));
+  coreDir = path.join(ud, 'core');   // сюда докачиваются компоненты, которых нет в сборке
+  xray = new Xray([path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || '', coreDir], path.join(ud, 'run'));
   sysproxy = new SysProxy(ud);
-  tun = new Tun({ dirs: [path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || ''], log });
+  tun = new Tun({ dirs: [path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || '', coreDir], log });
   isAdmin().then(v => { S.isAdmin = v; push(); });
 
   // политика безопасности: ни разрешений, ни внешних загрузок
@@ -383,7 +416,8 @@ app.whenReady().then(async () => {
   setupIpc();
   createWindow();
   createTray();
-  if (!xray.available()) log('xray', 'xray.exe не найден');
+  if (!xray.available()) log('xray', 'xray.exe не найден в сборке — докачиваем');
+  downloadCore().catch(() => {});
 
   if (store.get('subUrl')) {
     // сразу показываем сохранённый список, свежий подтягиваем в фоне
