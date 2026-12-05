@@ -1,0 +1,141 @@
+/* ===== Новый слой оформления: стекло, живое свечение по состоянию VPN, крупная типографика =====
+   Подключается после style.css и только переопределяет его. Не нравится — удалите <link> в index.html. */
+
+@property --glow { syntax: '<color>'; inherits: true; initial-value: #3b8ef3; }
+:root {
+  --glow: var(--accent);
+  --glass: color-mix(in srgb, var(--card) 56%, transparent);
+  --edge: color-mix(in srgb, var(--text) 11%, transparent);
+  --lift: inset 0 1px 0 rgba(255,255,255,.07), 0 14px 34px -16px rgba(0,0,0,.55);
+  --rr: calc(22px * var(--k));
+}
+html { transition: --glow .9s ease; }
+html[data-vpn="connected"] { --glow: var(--green); }
+html[data-vpn="error"] { --glow: var(--red); }
+
+/* --- фон: северное сияние, цвет следует за состоянием VPN --- */
+body { letter-spacing: -.005em; }
+body::before {
+  content: ""; position: fixed; inset: -25%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(38% 34% at 18% 8%, color-mix(in srgb, var(--glow) 38%, transparent), transparent 70%),
+    radial-gradient(34% 30% at 88% 34%, color-mix(in srgb, var(--accent2) 28%, transparent), transparent 70%),
+    radial-gradient(46% 40% at 45% 104%, color-mix(in srgb, var(--glow) 22%, transparent), transparent 70%);
+  filter: blur(36px); animation: drift 26s ease-in-out infinite alternate;
+}
+@keyframes drift { to { transform: translate3d(3%, 4%, 0) scale(1.08); } }
+
+/* --- шапка и кнопки --- */
+header { padding: 16px 22px 8px; }
+.brand { font-size: 17px; font-weight: 800; letter-spacing: -.02em; }
+.dot { border-radius: 10px; box-shadow: 0 0 0 1px var(--edge), 0 6px 22px -4px var(--glow); }
+.icon-btn { width: 40px; height: 40px; border-radius: 50%; background: var(--glass); border-color: var(--edge); backdrop-filter: blur(14px); }
+.icon-btn:hover { border-color: var(--glow); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow) 16%, transparent); }
+main { padding: 6px 22px 28px; }
+h1 { font-size: 28px; font-weight: 800; letter-spacing: -.03em; }
+.btn { border-radius: 14px; background: var(--glass); border-color: var(--edge); backdrop-filter: blur(12px); }
+.btn.primary { box-shadow: 0 12px 30px -10px var(--accent); }
+
+/* --- стеклянные поверхности --- */
+.card, .tabs, .seg, .tile, .chip, label.check, .switch-row, .sheet, .toast {
+  background: var(--glass); border-color: var(--edge); box-shadow: var(--lift);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35); backdrop-filter: blur(16px) saturate(1.35);
+}
+.card { border-radius: var(--rr); }
+input[type=text], input[type=email], input[type=password], input[type=number], select { background: var(--glass); border-color: var(--edge); border-radius: 14px; }
+.sec-title { font-size: 13px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--mute); margin: 22px 4px 8px; }
+
+/* --- герой: кот, заголовок, статистика --- */
+.vhero-box { margin: 6px 0 16px; animation: arrive .8s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes arrive { from { opacity: 0; transform: translateY(18px) scale(.97); } }
+.vhero {
+  border-radius: calc(32px * var(--k)); padding: 18px 18px 18px;
+  background: linear-gradient(165deg, color-mix(in srgb, var(--glow) 20%, transparent), transparent 62%), var(--glass) !important;
+  border: 1px solid color-mix(in srgb, var(--glow) 38%, var(--edge)) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 30px 70px -28px var(--glow);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+}
+.cat-hero { height: 172px; }
+.vhero-title { font-size: 30px; font-weight: 800; letter-spacing: -.035em; line-height: 1.1; margin-top: 2px; }
+.vhero-sub { font-size: 14px; margin-top: 6px; }
+.vhero-stats { gap: 0; margin-top: 18px; background: color-mix(in srgb, var(--bg) 46%, transparent); border: 1px solid var(--edge); border-radius: 18px; overflow: hidden; }
+.vstat { background: none; border: 0; border-radius: 0; padding: 11px 6px; }
+.vstat + .vstat { border-left: 1px solid var(--edge); }
+.vstat small { font-size: 12px; }
+.vstat b { font-size: 16px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+
+/* --- главная кнопка: дышит, пока VPN включён --- */
+#connect {
+  height: 60px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; border-radius: calc(22px * var(--k));
+  box-shadow: 0 18px 44px -12px var(--accent), inset 0 1px 0 rgba(255,255,255,.28);
+  animation: arrive .8s .1s cubic-bezier(.2,.9,.25,1) both;
+}
+#connect-ic { display: inline-flex; width: 30px; height: 30px; border-radius: 50%; align-items: center; justify-content: center; background: rgba(255,255,255,.2); }
+#connect.stop {
+  background: color-mix(in srgb, var(--green) 16%, var(--glass)); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--green) 60%, transparent);
+  animation: breathe 2.8s ease-in-out infinite;
+}
+#connect.stop #connect-ic { background: color-mix(in srgb, var(--green) 30%, transparent); color: var(--green); }
+@keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 45%, transparent), 0 14px 40px -14px var(--green); } 50% { box-shadow: 0 0 0 10px transparent, 0 14px 50px -10px var(--green); } }
+
+/* --- режимы --- */
+.tabs { border-radius: calc(20px * var(--k)); padding: 5px; }
+.tabs-ind { top: 5px; bottom: 5px; left: 5px; border-radius: calc(15px * var(--k)); box-shadow: 0 6px 22px -4px var(--accent); }
+.tabs-cell { padding: 11px 4px; font-weight: 600; }
+.vpnset { margin-top: 10px; border-radius: 16px; color: var(--mute); }
+.vpnset:hover:not(:disabled) { color: var(--text); border-color: var(--glow); }
+
+/* --- подписка и серверы --- */
+.vlabel-h { font-size: 20px; font-weight: 800; letter-spacing: -.03em; }
+.servers { gap: 9px; }
+.servers li { background: color-mix(in srgb, var(--card) 62%, transparent); border-color: var(--edge); border-radius: calc(18px * var(--k)); padding: 13px 16px; box-shadow: var(--lift); }
+.servers li:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--edge)); transform: translateY(-2px); }
+.servers li.sel { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--card) 62%, transparent) 70%); border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: inset 3px 0 0 var(--accent), 0 16px 34px -18px var(--accent); }
+.servers li .name { font-weight: 600; }
+.servers li .ms { min-width: 0; padding: 3px 11px; border-radius: 99px; background: color-mix(in srgb, currentColor 14%, transparent); font-variant-numeric: tabular-nums; }
+.radio { border-width: 2px; }
+
+/* --- шторки, переключатели, баннеры --- */
+.sheet { border-radius: 28px 28px 0 0; }
+.scrim { backdrop-filter: blur(6px); }
+.season-banner { border-radius: calc(22px * var(--k)); box-shadow: 0 18px 40px -22px rgba(0,0,0,.6); }
+::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { border: 2px solid transparent; background-clip: padding-box; }
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, #connect, #connect.stop, .vhero-box { animation: none !important; }
+}
+html[data-anim="0"] body::before { animation: none !important; }
+
+/* ===== экран «Настройки VPN» ===== */
+#vpn-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.vsum { display: flex; align-items: center; gap: 16px; padding: 16px 18px; border-radius: var(--rr); border: 1px solid color-mix(in srgb, var(--glow) 38%, var(--edge));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--glow) 20%, transparent), transparent 70%), var(--glass); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 24px 50px -28px var(--glow);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.vsum-n { flex: none; width: 58px; height: 58px; border-radius: 20px; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800; letter-spacing: -.04em; color: #fff; background: var(--grad); box-shadow: 0 10px 26px -8px var(--accent); font-variant-numeric: tabular-nums; }
+.vsum-t { min-width: 0; } .vsum-t b { font-size: 16px; letter-spacing: -.02em; }
+.vsum-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.vgroup { padding: 16px; border-radius: var(--rr); border: 1px solid var(--edge); background: var(--glass); box-shadow: var(--lift); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
+.vg-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.vg-ic { flex: none; width: 42px; height: 42px; border-radius: 15px; display: flex; align-items: center; justify-content: center; color: var(--c); background: color-mix(in srgb, var(--c) 17%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); }
+.vg-title { font-size: 17px; font-weight: 800; letter-spacing: -.025em; }
+.vg-sub { font-size: 12.5px; color: var(--mute); line-height: 1.3; }
+.vgroup .switch-row, .vgroup .seg { background: color-mix(in srgb, var(--bg) 38%, transparent); box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 16px; }
+.vgroup .switch-row:hover:not(.off) { border-color: color-mix(in srgb, var(--c) 55%, var(--edge)); }
+.vgroup .switch.on { background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 70%, #fff)); }
+.vgroup .seg-item.on { background: linear-gradient(135deg, var(--c), color-mix(in srgb, var(--c) 70%, #fff)); }
+.vgroup > .btn { margin: 6px 0; }
+
+.dnsgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 4px; }
+.dns-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 11px 13px; font: inherit; color: var(--text); cursor: pointer; border-radius: 16px; border: 1px solid var(--edge); background: color-mix(in srgb, var(--bg) 38%, transparent); transition: border-color .15s, background .15s, transform .15s; }
+.dns-card b { font-size: 14px; } .dns-card span { font-size: 11.5px; color: var(--mute); line-height: 1.3; }
+.dns-card:hover { border-color: color-mix(in srgb, var(--c) 60%, var(--edge)); transform: translateY(-1px); }
+.dns-card.on { border-color: var(--c); background: linear-gradient(135deg, color-mix(in srgb, var(--c) 24%, transparent), color-mix(in srgb, var(--bg) 38%, transparent)); box-shadow: 0 10px 26px -14px var(--c); }
+
+.direct-ta { width: 100%; resize: vertical; min-height: 92px; margin: 4px 0 8px; padding: 12px 14px; border-radius: 16px; font: 13px/1.5 Consolas, "Cascadia Mono", monospace; color: var(--text); user-select: text;
+  background: color-mix(in srgb, var(--bg) 45%, transparent); border: 1px solid var(--edge); transition: border-color .15s, box-shadow .15s; }
+.direct-ta:focus { outline: none; border-color: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent); }
+.vgroup .ports { flex-wrap: nowrap; }
+.vgroup .ports label { margin: 4px 0; }

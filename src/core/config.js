@@ -6,8 +6,11 @@ const DNS_PRESETS = [
   { title: 'Cloudflare', servers: ['1.1.1.1', '1.0.0.1'], note: 'Быстрый, без фильтрации' },
   { title: 'Google', servers: ['8.8.8.8', '8.8.4.4'], note: 'Быстрый, без фильтрации' },
   { title: 'Quad9', servers: ['9.9.9.9', '149.112.112.112'], note: 'Блокирует известные вредоносные домены' },
-  { title: 'AdGuard', servers: ['94.140.14.14', '94.140.15.15'], note: 'Блокирует рекламу и трекеры на уровне DNS' }
+  { title: 'AdGuard', servers: ['94.140.14.14', '94.140.15.15'], note: 'Блокирует рекламу и трекеры на уровне DNS' },
+  { title: 'Яндекс', servers: ['77.88.8.8', '77.88.8.1'], note: 'Быстрый отклик из России' },
+  { title: 'Mullvad', servers: ['194.242.2.2', '194.242.2.3'], note: 'Без журналов, приватный' }
 ];
+const LOG_LEVELS = ['none', 'error', 'warning', 'info'];
 
 // Локальные сети идут напрямую. Списком адресов, а не «geoip:private» (не зависим от geoip.dat).
 const PRIVATE = [
@@ -16,6 +19,23 @@ const PRIVATE = [
 ];
 const NON_PROXY = ['freedom', 'blackhole', 'dns', 'loopback'];
 const FRAG_TAG = 'pharm-frag';
+const IPV4_RE = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
+const DOMAIN_RE = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/i;
+
+/** Список «всегда напрямую»: домены и IPv4/подсети через пробел, запятую или с новой строки. */
+function parseDirect(text) {
+  const domains = [], ips = [], bad = [];
+  for (let t of String(text || '').split(/[\s,;]+/)) {
+    t = t.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^\*\./, '').replace(/\/.*$/, (m, off, str) => (IPV4_RE.test(str) ? m : ''));
+    if (!t) continue;
+    if (IPV4_RE.test(t)) {
+      const [a, m] = t.split('/');
+      if (a.split('.').every(x => +x <= 255) && (m === undefined || +m <= 32)) ips.push(t); else bad.push(t);
+    } else if (DOMAIN_RE.test(t) && t.length <= 253) domains.push(t);
+    else bad.push(t);
+  }
+  return { domains: [...new Set(domains)], ips: [...new Set(ips)], bad };
+}
 
 const clone = o => JSON.parse(JSON.stringify(o));
 const isGeo = v => typeof v === 'string' && (v.startsWith('geoip:') || v.startsWith('geosite:') || v.startsWith('ext:'));
@@ -79,7 +99,7 @@ function ensureOutbound(obs, tag, protocol) {
 }
 
 /** Обход DPI: ClientHello режется на куски через отдельный freedom-исходящий с fragment. */
-function applyFragment(cfg) {
+function applyFragment(cfg, strong) {
   const obs = cfg.outbounds || [];
   let used = false;
   for (const o of obs) {
@@ -94,7 +114,19 @@ function applyFragment(cfg) {
     used = true;
   }
   if (used && !obs.some(o => o.tag === FRAG_TAG)) {
-    obs.push({ tag: FRAG_TAG, protocol: 'freedom', settings: { fragment: { packets: 'tlshello', length: '100-200', interval: '10-20' } } });
+    obs.push({ tag: FRAG_TAG, protocol: 'freedom', settings: { fragment: strong ? { packets: 'tlshello', length: '10-30', interval: '5-10' } : { packets: 'tlshello', length: '100-200', interval: '10-20' } } });
+  }
+}
+
+/** Mux: несколько потоков в одном соединении. Не трогаем Vision, grpc, xhttp и UDP-транспорты, там он не нужен или ломает. */
+function applyMux(cfg) {
+  for (const o of cfg.outbounds || []) {
+    if (!['vless', 'vmess', 'trojan', 'shadowsocks'].includes(o.protocol) || o.mux) continue;
+    const net = (o.streamSettings && o.streamSettings.network) || 'tcp';
+    if (['grpc', 'xhttp', 'kcp', 'mkcp', 'quic'].includes(net)) continue;
+    const users = o.settings && o.settings.vnext ? o.settings.vnext.flatMap(v => v.users || []) : [];
+    if (users.some(u => u && /vision/i.test(u.flow || ''))) continue;
+    o.mux = { enabled: true, concurrency: 8 };
   }
 }
 
@@ -127,7 +159,7 @@ function pinAddresses(cfg, pins) {
  * tun: true — режим TUN; pins: { 'host.name': '1.2.3.4' } — подмена адресов серверов на IP.
  */
 function buildConfig(server, opts) {
-  const o = Object.assign({ dns: 0, ipv6: false, fragment: false, bypassRu: false, geoAvailable: false, socksPort: 10808, httpPort: 10809, tun: false, pins: {} }, opts);
+  const o = Object.assign({ dns: 0, ipv6: false, fragment: false, bypassRu: false, geoAvailable: false, socksPort: 10808, httpPort: 10809, tun: false, pins: {}, adBlock: false, mux: false, allowLan: false, fragStrong: false, logLevel: 'warning', customDirect: '' }, opts);
   const dnsServers = (DNS_PRESETS[o.dns] || DNS_PRESETS[0]).servers;
   let cfg;
   if (server.full) {
@@ -146,7 +178,8 @@ function buildConfig(server, opts) {
   stripGeo(cfg, dnsServers);
   if (!cfg.dns) cfg.dns = { servers: dnsServers.slice(), queryStrategy: o.ipv6 ? 'UseIP' : 'UseIPv4' };
   if (o.tun) pinAddresses(cfg, o.pins);
-  if (o.fragment) applyFragment(cfg);
+  if (o.fragment) applyFragment(cfg, o.fragStrong);
+  if (o.mux) applyMux(cfg);
 
   // правила приложения ставим перед правилами подписки
   cfg.outbounds = cfg.outbounds || [];
@@ -157,6 +190,16 @@ function buildConfig(server, opts) {
     ensureOutbound(cfg.outbounds, 'pharm-block', 'blackhole');
     add.push({ type: 'field', ip: ['2000::/3'], outboundTag: 'pharm-block' });
   }
+  if (o.adBlock && o.geoAvailable && proxy) {
+    ensureOutbound(cfg.outbounds, 'pharm-block', 'blackhole');
+    add.push({ type: 'field', domain: ['geosite:category-ads-all'], outboundTag: 'pharm-block' });
+  }
+  const direct = parseDirect(o.customDirect);
+  if ((direct.domains.length || direct.ips.length) && !o.tun && proxy) {
+    ensureOutbound(cfg.outbounds, 'pharm-direct', 'freedom');
+    if (direct.domains.length) add.push({ type: 'field', domain: direct.domains.map(d => 'domain:' + d), outboundTag: 'pharm-direct' });
+    if (direct.ips.length) add.push({ type: 'field', ip: direct.ips, outboundTag: 'pharm-direct' });
+  }
   if (o.bypassRu && o.geoAvailable && !o.tun && proxy) {
     ensureOutbound(cfg.outbounds, 'pharm-direct', 'freedom');
     add.push({ type: 'field', domain: ['regexp:\\.ru$', 'regexp:\\.su$', 'regexp:\\.xn--p1ai$'], outboundTag: 'pharm-direct' });
@@ -165,13 +208,14 @@ function buildConfig(server, opts) {
   }
   cfg.routing.rules = add.concat(cfg.routing.rules || []);
 
-  cfg.log = { loglevel: 'warning' };
+  cfg.log = { loglevel: LOG_LEVELS.includes(o.logLevel) ? o.logLevel : 'warning' };
+  const lan = o.allowLan ? '0.0.0.0' : '127.0.0.1';
   const sniff = { enabled: true, routeOnly: true, destOverride: ['http', 'tls', 'quic'] };
   cfg.inbounds = [
-    { tag: 'socks-in', listen: '127.0.0.1', port: o.socksPort, protocol: 'socks', settings: { auth: 'noauth', udp: true }, sniffing: sniff },
-    { tag: 'http-in', listen: '127.0.0.1', port: o.httpPort, protocol: 'http', settings: {}, sniffing: sniff }
+    { tag: 'socks-in', listen: lan, port: o.socksPort, protocol: 'socks', settings: { auth: 'noauth', udp: true }, sniffing: sniff },
+    { tag: 'http-in', listen: lan, port: o.httpPort, protocol: 'http', settings: {}, sniffing: sniff }
   ];
   return JSON.stringify(cfg);
 }
 
-module.exports = { buildConfig, DNS_PRESETS, PRIVATE };
+module.exports = { buildConfig, DNS_PRESETS, PRIVATE, LOG_LEVELS, parseDirect };

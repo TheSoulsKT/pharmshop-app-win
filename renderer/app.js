@@ -74,6 +74,7 @@ function modeHint() {
 function renderMain() {
   const btn = $('connect');
   const s = st.status;
+  document.documentElement.dataset.vpn = s;     // дизайн: свечение фона по состоянию
   const canConnect = !(st.busy || (s !== 'connected' && (!st.servers.length || !st.xrayAvailable || !st.windows || (st.mode === 'tun' && !st.tunAvailable))));
   btn.disabled = !canConnect || s === 'connecting';
   btn.classList.toggle('stop', s === 'connected');
@@ -213,19 +214,65 @@ function renderUpdate() {
 
 function renderSettings() {
   const c = st.settings;
-  const sel = $('set-dns');
-  if (!sel.options.length) st.dnsPresets.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${p.title} — ${p.note}`; sel.appendChild(o); });
-  sel.value = String(c.dns);
-  $('set-fragment').checked = c.fragment; $('set-ipv6').checked = c.ipv6; $('set-ru').checked = c.bypassRu;
-  $('set-ru').disabled = !st.geoAvailable;
-  $('ru-hint').textContent = !st.geoAvailable ? 'Недоступно: рядом с ядром нет geoip.dat' : st.mode === 'tun' ? 'В режиме TUN не работает (напрямую уйдёт обратно в туннель)' : 'Домены .ru/.su/.рф и IP России идут мимо VPN';
   $('set-auto').checked = c.autostart; $('set-hidden').checked = c.startHidden;
   $('set-autoconn').checked = c.autoConnect; $('set-tray').checked = c.closeToTray;
-  if (document.activeElement !== $('set-socks')) $('set-socks').value = c.socksPort;
-  if (document.activeElement !== $('set-http')) $('set-http').value = c.httpPort;
   $('set-updauto').checked = c.autoUpdate;
   show('apply-note', st.status === 'connected'); show('apply-note-vpn', st.status === 'connected');
+  if (screen === 'vpn') renderVpn();
   $('ver').textContent = `Версия ${st.version}`;
+}
+
+
+// ---------- экран «Настройки VPN» ----------
+let vpnKey = '';
+function renderVpn() {
+  const box = $('vpn-body'), c = st.settings;
+  const key = JSON.stringify([c, st.geoAvailable, st.mode, st.dnsPresets.length]);
+  if (key === vpnKey || box.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  vpnKey = key;
+  const { h } = UI, tun = st.mode === 'tun';
+  const save = patch => saveSetting(patch);
+  const sw = (t, sub, k, on = true) => UI.switchRow(t, sub, c[k], v => save({ [k]: v }), on);
+  const group = (icon, color, title, sub, ...rows) => h('div', { class: 'vgroup', vars: { '--c': color } },
+    h('div', { class: 'vg-head' }, h('span', { class: 'vg-ic' }, Ic.icon(icon, 20)), h('div', {}, h('div', { class: 'vg-title', text: title }), h('div', { class: 'vg-sub', text: sub }))), ...rows);
+
+  const active = [['Обход DPI', c.fragment], ['IPv6', c.ipv6], ['РФ напрямую', c.bypassRu && st.geoAvailable && !tun], ['Без рекламы', c.adBlock && st.geoAvailable],
+    ['Mux', c.mux], ['Лучший сервер', c.autoBest], ['Доступ из сети', c.allowLan]].filter(x => x[1]).map(x => x[0]);
+  const summary = h('div', { class: 'vsum' },
+    h('div', { class: 'vsum-n', text: String(active.length) }),
+    h('div', { class: 'vsum-t' }, h('b', { text: active.length ? 'Включено опций' : 'Всё по умолчанию' }),
+      h('div', { class: 'vsum-pills' }, active.length ? active.map(a => h('span', { class: 'pill', text: a })) : h('span', { class: 'muted small', text: 'Включите нужное ниже. Для большинства людей достаточно настроек по умолчанию' }))));
+
+  const dns = h('div', { class: 'dnsgrid' }, st.dnsPresets.map((p, i) => h('button', { type: 'button', class: 'dns-card press' + (c.dns === i ? ' on' : ''), onclick: () => save({ dns: i }) },
+    h('b', { text: p.title }), h('span', { text: p.note }))));
+
+  const ta = h('textarea', { id: 'set-direct', class: 'direct-ta', rows: '4', spellcheck: 'false', placeholder: 'example.com\nbank.ru\n192.168.1.0/24' });
+  ta.value = c.customDirect || '';
+  const sp = h('input', { id: 'set-socks', type: 'number', min: '1024', max: '65535' }), hp = h('input', { id: 'set-http', type: 'number', min: '1024', max: '65535' });
+  sp.value = c.socksPort; hp.value = c.httpPort;
+  const lvl = ['none', 'error', 'warning', 'info'];
+
+  box.textContent = '';
+  box.append(summary,
+    group('SHIELD', 'var(--accent)', 'Обход блокировок', 'Защита от слежки и фильтрации',
+      sw('Обход DPI', 'Дробит начало TLS-рукопожатия. Помогает там, где VPN режут по сигнатуре', 'fragment'),
+      c.fragment ? UI.segmented(['Мягкий обход', 'Сильный обход'], c.fragStrong ? 1 : 0, i => save({ fragStrong: i === 1 })) : null,
+      sw('Разрешить IPv6', 'По умолчанию закрыт, чтобы адрес не утекал мимо VPN', 'ipv6'),
+      sw('Блокировать рекламу', st.geoAvailable ? 'Домены рекламы и трекеров отсекаются прямо в ядре' : 'Недоступно: рядом с ядром нет geosite.dat', 'adBlock', st.geoAvailable)),
+    group('BOLT', 'var(--green)', 'Скорость', 'Как быстрее открывать сайты',
+      sw('Российские сайты напрямую', !st.geoAvailable ? 'Недоступно: рядом с ядром нет geoip.dat' : tun ? 'В режиме TUN не работает: прямой трафик ушёл бы обратно в туннель' : 'Домены .ru, .su, .рф и IP России идут мимо VPN', 'bypassRu', st.geoAvailable && !tun),
+      sw('Мультиплексирование (Mux)', 'Несколько запросов в одном соединении. Быстрее на слабых каналах', 'mux'),
+      sw('Сразу лучший сервер', 'При подключении выбирается сервер с наименьшим пингом', 'autoBest')),
+    group('GLOBE', Theme.c.cyan, 'DNS', 'Кто отвечает на запросы имён, если подписка не задаёт свой', dns),
+    group('LINK', Theme.c.violet, 'Свои исключения', tun ? 'В режиме TUN не работает' : 'Эти сайты и адреса всегда идут напрямую, мимо VPN',
+      ta, h('div', { class: 'row' }, UI.btn('Сохранить список', false, () => save({ customDirect: ta.value }).then(() => toast('Список сохранён'))),
+        h('span', { class: 'muted small', text: 'Домены или IPv4, через пробел, запятую или с новой строки' }))),
+    group('SLIDERS', 'var(--amber)', 'Сеть и порты', 'Куда подключаются другие программы',
+      h('div', { class: 'row ports' }, h('label', { class: 'half' }, 'SOCKS-порт', sp), h('label', { class: 'half' }, 'HTTP-порт', hp)),
+      UI.btn('Сохранить порты', false, () => save({ socksPort: parseInt(sp.value, 10), httpPort: parseInt(hp.value, 10) }).then(() => toast('Порты сохранены'))),
+      sw('Доступ из локальной сети', 'Прокси увидят телефон и другие устройства дома. Включайте только в доверенной сети', 'allowLan')),
+    group('CLOCK', Theme.c.red, 'Журнал ядра', 'Сколько подробностей писать, когда что-то не работает',
+      UI.segmented(['Тихо', 'Ошибки', 'Обычный', 'Подробный'], Math.max(0, lvl.indexOf(c.logLevel)), i => save({ logLevel: lvl[i] }))));
 }
 
 // ---------- действия ----------
@@ -298,10 +345,8 @@ function bind() {
   $('btn-ping').addEventListener('click', () => call(window.vpn.pingAll).catch(e => toast(e.message)));
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
 
-  $('set-dns').addEventListener('change', e => saveSetting({ dns: parseInt(e.target.value, 10) }));
-  const bool = { 'set-updauto': 'autoUpdate', 'set-fragment': 'fragment', 'set-ipv6': 'ipv6', 'set-ru': 'bypassRu', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
+  const bool = { 'set-updauto': 'autoUpdate', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
   for (const [id, key] of Object.entries(bool)) $(id).addEventListener('change', e => saveSetting({ [key]: e.target.checked }));
-  $('btn-ports').addEventListener('click', () => saveSetting({ socksPort: parseInt($('set-socks').value, 10), httpPort: parseInt($('set-http').value, 10) }).then(() => toast('Порты сохранены')));
 
   const openCabinet = () => call(window.vpn.openCabinet).catch(e => toast(e.message));
   $('empty').appendChild(UI.emptyCard('Серверов нет', 'Для работы нужна действующая подписка.', 'Открыть личный кабинет', openCabinet));

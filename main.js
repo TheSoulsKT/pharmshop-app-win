@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 const { Store } = require('./src/core/store');
 const { VpnApi } = require('./src/core/api');
 const sub = require('./src/core/sub');
-const { buildConfig, DNS_PRESETS } = require('./src/core/config');
+const { buildConfig, DNS_PRESETS, LOG_LEVELS, parseDirect } = require('./src/core/config');
 const { Xray } = require('./src/core/xray');
 const { SysProxy } = require('./src/core/sysproxy');
 const { ping } = require('./src/core/ping');
@@ -52,6 +52,8 @@ function publicState() {
     settings: {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
       socksPort: store.get('socksPort'), httpPort: store.get('httpPort'),
+      adBlock: store.get('adBlock'), mux: store.get('mux'), allowLan: store.get('allowLan'), fragStrong: store.get('fragStrong'),
+      autoBest: store.get('autoBest'), logLevel: store.get('logLevel'), customDirect: store.get('customDirect'),
       autostart: store.get('autostart'), startHidden: store.get('startHidden'),
       autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray'), autoUpdate: store.get('autoUpdate')
     },
@@ -191,11 +193,19 @@ async function connect() {
     if (!sysproxy.supported()) throw new Error('Подключение работает только в Windows');
     if (!S.list.length) await loadServers();
     if (!S.list.length) throw new Error('Нет серверов: добавьте подписку');
-    const server = S.list.find(x => x.name === store.get('server')) || S.list[0];
+    let server = S.list.find(x => x.name === store.get('server')) || S.list[0];
+    if (store.get('autoBest') && S.list.length > 1) {      // «сразу лучший сервер»: берём с минимальным пингом
+      if (!S.servers.some(x => x.ping > 0)) { try { await pingAll(); } catch (e) { /* без пинга остаётся выбранный */ } }
+      const best = S.servers.filter(x => x.ping > 0).sort((a, b) => a.ping - b.ping)[0];
+      const bs = best && S.list.find(x => x.name === best.name);
+      if (bs) server = bs;
+    }
     const opts = {
       dns: store.get('dns'), ipv6: store.get('ipv6'), fragment: store.get('fragment'),
       bypassRu: store.get('bypassRu'), geoAvailable: xray.geoAvailable(),
-      socksPort: store.get('socksPort'), httpPort: store.get('httpPort'), tun: mode === 'tun', pins: {}
+      socksPort: store.get('socksPort'), httpPort: store.get('httpPort'), tun: mode === 'tun', pins: {},
+      adBlock: store.get('adBlock'), mux: store.get('mux'), allowLan: store.get('allowLan'), fragStrong: store.get('fragStrong'),
+      logLevel: store.get('logLevel'), customDirect: store.get('customDirect')
     };
     if (mode === 'tun') {
       if (!tun.available()) throw new Error('Для режима TUN не найдены tun2socks.exe и wintun.dll. Переустановите приложение или выберите другой режим');
@@ -298,7 +308,18 @@ function setupIpc() {
       next.mode = patch.mode;
     }
     if (Number.isInteger(patch.dns) && patch.dns >= 0 && patch.dns < DNS_PRESETS.length) next.dns = patch.dns;
-    for (const k of ['fragment', 'ipv6', 'bypassRu', 'autostart', 'startHidden', 'autoConnect', 'closeToTray', 'autoUpdate']) if (validBool(patch[k])) next[k] = patch[k];
+    for (const k of ['fragment', 'ipv6', 'bypassRu', 'adBlock', 'mux', 'allowLan', 'fragStrong', 'autoBest', 'autostart', 'startHidden', 'autoConnect', 'closeToTray', 'autoUpdate']) if (validBool(patch[k])) next[k] = patch[k];
+    if (patch.logLevel !== undefined) {
+      if (!LOG_LEVELS.includes(patch.logLevel)) throw new Error('Неизвестный уровень журнала');
+      next.logLevel = patch.logLevel;
+    }
+    if (patch.customDirect !== undefined) {
+      if (typeof patch.customDirect !== 'string' || patch.customDirect.length > 6000) throw new Error('Список слишком длинный');
+      const d = parseDirect(patch.customDirect);
+      if (d.bad.length) throw new Error('Не получилось разобрать: ' + d.bad.slice(0, 3).join(', ') + '. Нужны домены (example.com) или IPv4 (1.2.3.4, 10.0.0.0/8)');
+      if (d.domains.length + d.ips.length > 300) throw new Error('Не больше 300 записей');
+      next.customDirect = d.domains.concat(d.ips).join('\n');
+    }
     const sp = patch.socksPort !== undefined ? patch.socksPort : store.get('socksPort');
     const hp = patch.httpPort !== undefined ? patch.httpPort : store.get('httpPort');
     if (patch.socksPort !== undefined || patch.httpPort !== undefined) {

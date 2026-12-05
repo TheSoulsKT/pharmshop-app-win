@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PharmShop VPN</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="design.css">
 </head>
 <body>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -93,20 +94,7 @@
   <section id="view-vpn" hidden>
     <div class="row between"><h1>Настройки VPN</h1><button id="btn-vpn-back" class="btn small">Назад</button></div>
     <div id="apply-note-vpn" class="warn" hidden>Изменения применятся при следующем подключении.</div>
-
-    <div class="sec-title">Подключение</div>
-    <label>DNS ядра (если подписка не задаёт свой)
-      <select id="set-dns"></select>
-    </label>
-    <label class="check"><input type="checkbox" id="set-fragment"><span>Обход DPI: дробить ClientHello <small>(экспериментально)</small></span></label>
-    <label class="check"><input type="checkbox" id="set-ipv6"><span>Разрешить IPv6 <small>(по умолчанию заблокирован, чтобы не было утечек)</small></span></label>
-    <label class="check"><input type="checkbox" id="set-ru"><span>Российские сайты напрямую <small id="ru-hint"></small></span></label>
-    <div class="sec-title">Порты</div>
-    <div class="row">
-      <label class="half">SOCKS-порт<input id="set-socks" type="number" min="1024" max="65535"></label>
-      <label class="half">HTTP-порт<input id="set-http" type="number" min="1024" max="65535"></label>
-    </div>
-    <button id="btn-ports" class="btn">Сохранить порты</button>
+    <div id="vpn-body"></div>
     <div id="vpn-err" class="err" hidden></div>
   </section>
 
