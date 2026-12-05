@@ -26,7 +26,9 @@ const get = (url, bin) => new Promise((res, rej) => {
   } catch (e) { if (/не совпала/.test(e.message)) throw e; console.log('.dgst недоступен, проверка пропущена'); }
   fs.mkdirSync(OUT, { recursive: true });
   const tmp = path.join(OUT, 'xray.zip'); fs.writeFileSync(tmp, zip);
-  execFileSync('tar', ['-xf', tmp, '-C', OUT, 'xray.exe', 'geoip.dat', 'geosite.dat'], { stdio: 'inherit' });
+  // на Windows берём системный bsdtar (умеет zip), а не tar из Git, который zip не открывает
+  const TAR = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+  execFileSync(TAR, ['-xf', tmp, '-C', OUT, 'xray.exe', 'geoip.dat', 'geosite.dat'], { stdio: 'inherit' });
   fs.unlinkSync(tmp);
   console.log('Готово:', OUT);
 })().catch(e => { console.error('Ошибка:', e.message); process.exit(1); });
