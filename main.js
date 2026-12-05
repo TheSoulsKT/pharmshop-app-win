@@ -4,7 +4,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const { Store } = require('./src/core/store');
-const { VpnApi } = require('./src/core/api');
+const { VpnApi, AuthException } = require('./src/core/api');
+const shop = require('./src/core/shop');
 const sub = require('./src/core/sub');
 const { buildConfig, DNS_PRESETS, LOG_LEVELS, parseDirect } = require('./src/core/config');
 const { Xray } = require('./src/core/xray');
@@ -47,7 +48,7 @@ function publicState() {
   return {
     status: S.status, error: S.error, busy: S.busy, loading: S.loading, fromCache: S.fromCache,
     servers: S.servers, selected: store.get('server'), activeServer: S.activeServer,
-    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo, subs: subsView(),
+    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo, subs: subsView(), payPending: !!store.get('vpnPay'),
     mode: store.get('mode'), activeMode: S.activeMode, isAdmin: S.isAdmin, tunAvailable: tun.available(),
     settings: {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
@@ -117,7 +118,7 @@ function infoOf(s) {
 }
 
 let subsAll = [];            // все подписки кабинета (с ссылками, наружу не уходят)
-const subsView = () => subsAll.map((x, i) => Object.assign({ id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl') }, infoOf(x)));
+const subsView = () => subsAll.map((x, i) => Object.assign({ id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl'), renewable: shop.ID_RE.test(VpnApi.subId(x)) }, infoOf(x)));
 
 async function loadServers() {
   const url = store.get('subUrl');
@@ -156,6 +157,78 @@ async function pingAll() {
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+// ---------- покупка и продление ----------
+
+const CATALOG_TTL = 3 * 60000;   // тарифы и способы оплаты почти не меняются: держим в памяти несколько минут
+let catalogCache = null;         // { key, at, data }
+let payLock = false;             // платёж уже создаётся: второй не запускаем
+
+/** Вызовы кабинета: если сессия кончилась, окно узнаёт об этом сразу (экран входа), а не по следующему событию. */
+async function acct(fn) {
+  try { return await fn(); }
+  catch (e) { if (e instanceof AuthException) { catalogCache = null; subsAll = []; push(); } throw e; }
+}
+
+function needId(v, what) {
+  if (typeof v !== 'string' || !shop.ID_RE.test(v)) throw new Error(`Неверный ${what}`);
+  return v;
+}
+
+function subFor(idx) {
+  const x = Number.isInteger(idx) ? subsAll[idx] : null;
+  const id = x ? VpnApi.subId(x) : '';
+  if (!x || !shop.ID_RE.test(id)) throw new Error('У этой подписки нет номера: продлить её здесь нельзя. Откройте личный кабинет');
+  return id;
+}
+
+async function catalogGet(force) {
+  const key = store.get('refreshEnc');
+  if (!force && catalogCache && catalogCache.key === key && Date.now() - catalogCache.at < CATALOG_TTL) return catalogCache.data;
+  const [plans, prov] = await Promise.all([api.plans(), api.providers()]);
+  const data = shop.catalog(plans, prov);
+  catalogCache = { key, at: Date.now(), data };
+  return data;
+}
+
+function needProvider(p) {
+  needId(p, 'способ оплаты');
+  if (catalogCache && !catalogCache.data.methods.some(m => m.id === p)) throw new Error('Такого способа оплаты нет');
+  return p;
+}
+
+/** Платёж создан: запоминаем его номер (чтобы узнать об оплате) и открываем страницу оплаты в браузере. */
+async function openInvoice(r) {
+  const id = String(r && r.payment_id != null ? r.payment_id : '');
+  const url = shop.safeUrl(r && r.invoice_url);
+  if (shop.ID_RE.test(id)) { store.set({ vpnPay: id }); push(); }
+  if (!url) throw new Error('Сайт не вернул ссылку на оплату');
+  log('shop', 'платёж создан, открываю страницу оплаты');
+  try { await shell.openExternal(url); return { opened: true, copied: false }; }
+  catch (e) { clipboard.writeText(url); return { opened: false, copied: true }; }   // браузер не открылся: ссылка в буфере обмена
+}
+
+async function createPayment(make) {
+  if (payLock) throw new Error('Платёж уже создаётся, подождите секунду');
+  payLock = true;
+  try { return await openInvoice(await acct(make)); } finally { payLock = false; }
+}
+
+/** 'done' | 'failed' | 'wait' | 'none'. Сбой сети — просто «ждём дальше»; оплачено — обновляем подписки. */
+async function payStatus() {
+  const id = store.get('vpnPay');
+  if (!id) return 'none';
+  let res = 'wait';
+  try { res = shop.payState(await acct(() => api.paymentStatus(id))); }
+  catch (e) { if (e instanceof AuthException) throw e; }
+  if (res === 'done' || res === 'failed') {
+    store.set({ vpnPay: '' });
+    log('shop', res === 'done' ? 'оплата подтверждена' : 'платёж отменён или истёк');
+    if (res === 'done') { try { await syncAccount(); } catch (e) { log('sub', e.message); } }
+    push();
+  }
+  return res;
 }
 
 // ---------- подключение ----------
@@ -291,7 +364,7 @@ function setupIpc() {
   });
   handle('auth:logout', async () => {
     await disconnect(true);
-    api.logout(); S.list = []; S.servers = []; S.subInfo = null; subsAll = []; S.status = 'disconnected'; S.error = '';
+    api.logout(); catalogCache = null; S.list = []; S.servers = []; S.subInfo = null; subsAll = []; S.status = 'disconnected'; S.error = '';
     push();
   });
 
@@ -310,6 +383,24 @@ function setupIpc() {
   });
   handle('servers:ping', () => { pingAll().catch(() => {}); });
 
+  handle('shop:catalog', force => acct(() => catalogGet(!!force)));
+  handle('shop:quote', async planUuid => shop.quoteTotals(await acct(() => api.quote(needId(planUuid, 'тариф')))));
+  handle('shop:pay', (planUuid, provider) => {
+    needId(planUuid, 'тариф'); needProvider(provider);
+    return createPayment(() => api.intent(planUuid, provider));
+  });
+  handle('shop:renewQuote', async (idx, days) => {
+    const sid = subFor(idx), d = shop.validDays(days);
+    try { return shop.renewTotals(await acct(() => api.renewQuote(sid, d))); }
+    catch (e) { if (e instanceof AuthException) throw e; return shop.renewTotals(null); }   // цену узнать не вышло: продлить всё равно можно
+  });
+  handle('shop:renew', (idx, provider, days) => {
+    const sid = subFor(idx), d = shop.validDays(days);
+    needProvider(provider);
+    return createPayment(() => api.renew(sid, provider, d));
+  });
+  handle('shop:status', () => payStatus());
+  handle('shop:cancel', () => { store.set({ vpnPay: '' }); push(); });
   handle('vpn:connect', () => connect());
   handle('vpn:disconnect', () => disconnect());
 

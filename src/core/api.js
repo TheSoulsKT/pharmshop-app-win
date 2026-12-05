@@ -15,6 +15,8 @@ const SUB_UA = 'PharmShopVPN/1.0 (Windows; Xray-core)';
 const API_UA = 'PharmShopApp/1.0';
 
 class AuthException extends Error {}
+/** Сбой сети (таймаут, обрыв, нет связи): у таких ошибок Node есть строковый code вроде ECONNRESET. Ответы сервера его не имеют. */
+const isNetError = e => !!e && typeof e.code === 'string' && /^E[A-Z0-9]+$/.test(e.code);
 class ApiFail extends Error { constructor(msg, captcha) { super(msg); this.captcha = !!captcha; } }
 
 function request({ method = 'GET', url, headers = {}, body = null, timeout = 20000 }) {
@@ -32,7 +34,7 @@ function request({ method = 'GET', url, headers = {}, body = null, timeout = 200
       }));
       res.on('error', reject);
     });
-    req.on('timeout', () => req.destroy(new Error('Превышено время ожидания ответа')));
+    req.on('timeout', () => req.destroy(Object.assign(new Error('Превышено время ожидания ответа'), { code: 'ETIMEDOUT' })));
     req.on('error', reject);
     if (body != null) req.write(body);
     req.end();
@@ -104,7 +106,7 @@ class VpnApi {
   logout() {
     this.token = ''; this.tokenExp = 0;
     this.store.refresh = '';
-    this.store.set({ subUrl: '', subRaw: '', subAt: 0, server: '' });
+    this.store.set({ subUrl: '', subRaw: '', subAt: 0, server: '', vpnPay: '' });
   }
 
   saveSession(j, cookies) {
@@ -212,6 +214,60 @@ class VpnApi {
     if (!Array.isArray(subs)) return [];
     this.syncUrl(subs);
     return subs;
+  }
+
+  // ---------- тарифы, оплата, продление (порт VpnApi.kt) ----------
+
+  /** id подписки в адресах API. Поле в ответе называется по-разному — берём первое найденное. */
+  static subId(s) {
+    for (const k of ['id', 'uuid', 'subscription_id', 'subscription_uuid']) {
+      const v = s && s[k];
+      if (v != null && String(v) !== '' && String(v) !== 'null') return String(v);
+    }
+    return '';
+  }
+
+  async plans() { return JSON.parse(await this.authed('GET', '/api/client/plans')); }
+
+  /** { providers: [id…], provider_fee_percent: { id: % } } */
+  async providers() { return JSON.parse(await this.authed('GET', '/api/client/payments/providers')); }
+
+  /** Цена тарифа; provider_totals — итог по каждому способу оплаты (с комиссией), в копейках. */
+  async quote(planUuid) {
+    return JSON.parse(await this.authed('GET', `/api/client/payments/quote?plan_uuid=${encodeURIComponent(planUuid)}`));
+  }
+
+  /** Создаёт платёж. В ответе: payment_id и invoice_url (страница оплаты). Один ключ на оба захода: при повторе сервер не создаст дубль. */
+  async intent(planUuid, provider) {
+    const body = JSON.stringify({ plan_uuid: planUuid, provider, idempotency_key: crypto.randomBytes(12).toString('hex') });
+    let last = null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        return JSON.parse(await this.authed('POST', '/api/client/payments/intent', body));
+      } catch (e) {
+        if (!isNetError(e)) throw e;   // ответ сервера повторять незачем; повторяем только таймаут и обрыв связи
+        last = e;
+      }
+    }
+    throw last || new Error('Не удалось создать платёж');
+  }
+
+  /** { status: "paid", fulfillment: "done", subscription_id … } */
+  async paymentStatus(id) {
+    return JSON.parse(await this.authed('GET', `/api/client/payments/${encodeURIComponent(id)}/status`));
+  }
+
+  /** Цена продления: provider_totals по способам оплаты (копейки), new_end_date. days = null — «1 месяц». */
+  async renewQuote(subId, days) {
+    const q = days != null ? `?days=${encodeURIComponent(days)}` : '';
+    return JSON.parse(await this.authed('GET', `/api/client/subscriptions/${encodeURIComponent(subId)}/renew-quote${q}`));
+  }
+
+  /** Платёж на продление. В ответе: payment_id, invoice_url. Без days сайт продлевает на «1 месяц». */
+  async renew(subId, provider, days) {
+    const b = { provider };
+    if (days != null) b.days = days;
+    return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/renew`, JSON.stringify(b)));
   }
 
   /** Если сохранённая ссылка подписки больше не числится в кабинете (перевыпуск), берём ссылку действующей подписки. */

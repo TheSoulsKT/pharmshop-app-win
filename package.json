@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/run.js && node test/xray.test.js && node test/tun.test.js && node test/update.test.js && node test/fetchcore.test.js && node test/settings.test.js",
+    "test": "node test/run.js && node test/xray.test.js && node test/tun.test.js && node test/update.test.js && node test/fetchcore.test.js && node test/settings.test.js && node test/shop.test.js",
     "dist": "electron-builder --win nsis portable --x64 --publish never",
     "fetch-core": "node scripts/fetch-core.js"
   },

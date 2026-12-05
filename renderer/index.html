@@ -97,7 +97,22 @@
   <!-- подписки и покупка -->
   <section id="view-plans" hidden>
     <div class="row between"><h1>Подписки</h1><button id="btn-plans-back" class="btn small">Назад</button></div>
+    <div id="plans-pending" class="pend" hidden>
+      <div id="pend-note"></div>
+      <div class="row">
+        <button id="pend-check" class="btn small primary" type="button">Проверить сейчас</button>
+        <button id="pend-drop" class="btn small" type="button">Не жду</button>
+      </div>
+    </div>
+    <div id="plans-tabs"></div>
     <div id="plans-body"></div>
+    <div id="pay-bar" class="paybar" hidden>
+      <div id="pay-info" class="pay-info" hidden></div>
+      <div class="pay-row">
+        <div class="pay-sum"><div id="pay-cap" class="muted small">К оплате</div><div id="pay-total" class="pay-total">—</div></div>
+        <button id="pay-go" class="btn primary rip press" type="button">Оплатить</button>
+      </div>
+    </div>
   </section>
 
   <!-- настройки VPN -->

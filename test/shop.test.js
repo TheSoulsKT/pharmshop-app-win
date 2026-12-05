@@ -1,0 +1,112 @@
+'use strict';
+// Покупка и продление: каталог тарифов, статус платежа, запросы к кабинету.
+const assert = require('assert');
+const shop = require('../src/core/shop');
+const { VpnApi, AuthException } = require('../src/core/api');
+
+(async () => {
+  // название тарифа
+  assert.strictEqual(shop.planName('  пиздатый '), 'Лучший');
+  assert.strictEqual(shop.planName('Пиздатый'), 'Лучший');
+  assert.strictEqual(shop.planName('базовый'), 'Базовый');
+  assert.strictEqual(shop.planName(null), '');
+  assert.strictEqual(shop.providerName('platega'), 'СБП');
+  assert.strictEqual(shop.providerName('newpay'), 'newpay');
+
+  // каталог: без бессрочных и без тарифов без нормального uuid, по сроку, потом по цене
+  const cat = shop.catalog([
+    { uuid: 'b', name: 'про', days: 90, devices: 5, total_price_display: 90000 },
+    { uuid: 'a2', name: 'базовый', days: 30, devices: 3, total_price_display: 25000, is_popular: true },
+    { uuid: 'a1', name: 'базовый', days: 30, devices: 1, total_price_display: 11800 },
+    { uuid: 'life', name: 'навсегда', days: 0, is_lifetime: true, total_price_display: 1 },
+    { uuid: 'bad uuid!', name: 'x', days: 30 },
+    null
+  ], { providers: ['platega', 'cryptobot', 'platega', 'bad id!', 7] });
+  assert.deepStrictEqual(cat.plans.map(p => p.uuid), ['a1', 'a2', 'b']);
+  assert.strictEqual(cat.plans[1].popular, true);
+  assert.strictEqual(cat.plans[0].name, 'Базовый');
+  assert.deepStrictEqual(cat.methods, [{ id: 'platega', name: 'СБП' }, { id: 'cryptobot', name: 'CryptoBot (через Telegram)' }]);
+  assert.deepStrictEqual(shop.catalog('junk', null), { plans: [], methods: [] });
+
+  // суммы
+  assert.deepStrictEqual(shop.quoteTotals({ total_display_minor: 11800, provider_totals: { platega: 12400, x: -1, y: 'a' } }), { base: 11800, byProvider: { platega: 12400 } });
+  assert.deepStrictEqual(shop.quoteTotals(null), { base: -1, byProvider: {} });
+  assert.strictEqual(shop.renewTotals({ new_end_date: '2027-01-05T10:00:00Z', provider_totals: {} }).newEnd, '2027-01-05T10:00:00Z');
+
+  // состояние платежа
+  assert.strictEqual(shop.payState({ status: 'paid', fulfillment: 'done' }), 'done');
+  assert.strictEqual(shop.payState({ status: 'completed' }), 'done');
+  assert.strictEqual(shop.payState({ status: 'paid' }), 'wait');         // оплачено, но ключ ещё не выдан
+  assert.strictEqual(shop.payState({ status: 'expired' }), 'failed');
+  assert.strictEqual(shop.payState({ status: 'canceled' }), 'failed');
+  assert.strictEqual(shop.payState({ status: 'pending' }), 'wait');
+  assert.strictEqual(shop.payState(null), 'wait');
+
+  // срок продления и ссылка оплаты
+  assert.strictEqual(shop.validDays(null), null);
+  assert.strictEqual(shop.validDays(7), 7);
+  assert.throws(() => shop.validDays(2));
+  assert.throws(() => shop.validDays(366));
+  assert.throws(() => shop.validDays('30'));
+  assert.strictEqual(shop.safeUrl('https://pay.example/x?y=1'), 'https://pay.example/x?y=1');
+  assert.strictEqual(shop.safeUrl('http://pay.example'), '');
+  assert.strictEqual(shop.safeUrl('javascript:alert(1)'), '');
+  assert.strictEqual(shop.safeUrl('file:///c:/windows'), '');
+  assert.strictEqual(shop.safeUrl(''), '');
+
+  // id подписки
+  assert.strictEqual(VpnApi.subId({ id: 12 }), '12');
+  assert.strictEqual(VpnApi.subId({ id: null, uuid: 'u-1' }), 'u-1');
+  assert.strictEqual(VpnApi.subId({ id: 'null', subscription_id: 's' }), 's');
+  assert.strictEqual(VpnApi.subId({}), '');
+
+  // запросы: адреса как в Android (VpnApi.kt)
+  const mk = () => {
+    const api = new VpnApi({ get() {}, set() {}, refresh: '' }, () => {});
+    api.calls = [];
+    return api;
+  };
+  let api = mk();
+  api.authed = async (m, p, b) => { api.calls.push([m, p, b]); return '{}'; };
+  await api.plans(); await api.providers(); await api.quote('u1'); await api.paymentStatus('p1');
+  await api.renewQuote('s1', null); await api.renewQuote('s1', 30); await api.renew('s1', 'platega', null); await api.renew('s1', 'platega', 90);
+  assert.deepStrictEqual(api.calls.map(c => c[0] + ' ' + c[1]), [
+    'GET /api/client/plans', 'GET /api/client/payments/providers', 'GET /api/client/payments/quote?plan_uuid=u1',
+    'GET /api/client/payments/p1/status', 'GET /api/client/subscriptions/s1/renew-quote', 'GET /api/client/subscriptions/s1/renew-quote?days=30',
+    'POST /api/client/subscriptions/s1/renew', 'POST /api/client/subscriptions/s1/renew']);
+  assert.deepStrictEqual(JSON.parse(api.calls[6][2]), { provider: 'platega' });
+  assert.deepStrictEqual(JSON.parse(api.calls[7][2]), { provider: 'platega', days: 90 });
+
+  // платёж: при обрыве связи повторяем с тем же ключом, ответ сервера не повторяем
+  api = mk();
+  api.authed = async (m, p, b) => {
+    api.calls.push([m, p, b]);
+    if (api.calls.length === 1) throw Object.assign(new Error('reset'), { code: 'ECONNRESET' });
+    return '{"payment_id":"pay1","invoice_url":"https://pay.example/1"}';
+  };
+  const r = await api.intent('plan-1', 'platega');
+  assert.strictEqual(r.payment_id, 'pay1');
+  assert.strictEqual(api.calls.length, 2);
+  const b1 = JSON.parse(api.calls[0][2]), b2 = JSON.parse(api.calls[1][2]);
+  assert.strictEqual(api.calls[0][1], '/api/client/payments/intent');
+  assert.deepStrictEqual([b1.plan_uuid, b1.provider], ['plan-1', 'platega']);
+  assert.strictEqual(b1.idempotency_key, b2.idempotency_key);
+  assert(/^[0-9a-f]{24}$/.test(b1.idempotency_key));
+
+  api = mk();
+  api.authed = async () => { api.calls.push(1); throw new Error('HTTP 400: bad'); };
+  await assert.rejects(() => api.intent('p', 'x'), /HTTP 400/);
+  assert.strictEqual(api.calls.length, 1, 'ошибку сервера не повторяем');
+
+  api = mk();
+  api.authed = async () => { api.calls.push(1); throw new AuthException('Сессия истекла'); };
+  await assert.rejects(() => api.intent('p', 'x'), AuthException);
+  assert.strictEqual(api.calls.length, 1);
+
+  api = mk();
+  api.authed = async () => { api.calls.push(1); throw Object.assign(new Error('t'), { code: 'ETIMEDOUT' }); };
+  await assert.rejects(() => api.intent('p', 'x'), /t/);
+  assert.strictEqual(api.calls.length, 2, 'два захода, не больше');
+
+  console.log('shop.test: ok');
+})().catch(e => { console.error(e); process.exit(1); });

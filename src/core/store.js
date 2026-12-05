@@ -8,7 +8,7 @@ const DEFAULTS = {
   socksPort: 10808, httpPort: 10809,
   adBlock: false, mux: false, allowLan: false, fragStrong: false, autoBest: false, logLevel: 'warning', customDirect: '',
   autostart: false, startHidden: false, autoConnect: false, closeToTray: true, autoUpdate: true,
-  server: '', subUrl: '', subRaw: '', subAt: 0, hwid: '', refreshEnc: ''
+  server: '', subUrl: '', subRaw: '', subAt: 0, hwid: '', refreshEnc: '', vpnPay: ''
 };
 
 /** Хранилище настроек в JSON. Ключ входа (refresh) шифруется через Windows DPAPI (Electron safeStorage), если он передан. */

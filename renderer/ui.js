@@ -37,7 +37,10 @@
   const date = s => { const d = String(s || '').slice(0, 10).split('-'); return d.length === 3 ? `${d[2]}.${d[1]}.${d[0]}` : (s || ''); };
   const dateTime = s => { s = String(s || ''); if (s.length < 16) return s; const d = s.slice(0, 10).split('-'); return d.length === 3 ? `${d[2]}.${d[1]} ${s.slice(11, 16)}` : s; };
   const gb = b => { const v = b / 1073741824; return (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, '') + ' ГБ'; };
-  const planName = n => { const t = String(n || '').trim(); return t.slice(0, 1).toUpperCase() + t.slice(1); };
+  /** Копейки → «118 ₽» (с округлением вверх, как на сайте). */
+  const rub = minor => `${Math.floor((Number(minor) + 99) / 100)} ₽`;
+  // тарифы приходят с VPN-сервера, поэтому переименование делаем здесь (как vpnPlanName в BuyVpn.kt)
+  const planName = n => { const t = String(n || '').trim(); if (/пиздат/i.test(t)) return 'Лучший'; return t.slice(0, 1).toUpperCase() + t.slice(1); };
 
   // ---------- уведомление ----------
   let toastEl = null, toastT = 0;
@@ -382,6 +385,6 @@
   window.UI = {
     h, $, toast, sheet, sheetOpen, confirmSheet, gbtn, btnGrid, chip, btn, primary, switchRow, segmented, tabs, label, tile, grid,
     emptyCard, flag, splitName, daysRing, gradBar, catHero,
-    fmt: { plural, days, daysWord, devices, date, dateTime, gb, planName }
+    fmt: { plural, days, daysWord, devices, date, dateTime, gb, planName, rub }
   };
 })();
