@@ -54,6 +54,8 @@
 
   <!-- главный экран -->
   <section id="view-main" hidden>
+    <div id="upd-banner" class="card upd" hidden></div>
+
     <div class="hero">
       <button id="connect" class="power" aria-label="Подключить">
         <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true"><path d="M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -105,6 +107,9 @@
     <label class="check"><input type="checkbox" id="set-fragment"><span>Обход DPI: дробить ClientHello <small>(экспериментально)</small></span></label>
     <label class="check"><input type="checkbox" id="set-ipv6"><span>Разрешить IPv6 <small>(по умолчанию заблокирован, чтобы не было утечек)</small></span></label>
     <label class="check"><input type="checkbox" id="set-ru"><span>Российские сайты напрямую <small id="ru-hint"></small></span></label>
+    <div class="sec-title">Обновления</div>
+    <div id="upd-box"></div>
+    <label class="check"><input type="checkbox" id="set-updauto"><span>Проверять обновления автоматически <small>Раз в 6 часов, из GitHub</small></span></label>
     <hr>
     <label class="check"><input type="checkbox" id="set-auto"><span>Запускать вместе с Windows</span></label>
     <label class="check"><input type="checkbox" id="set-hidden"><span>Запускать свёрнутым в трей</span></label>

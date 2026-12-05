@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/run.js && node test/xray.test.js && node test/tun.test.js",
+    "test": "node test/run.js && node test/xray.test.js && node test/tun.test.js && node test/update.test.js",
     "dist": "electron-builder --win nsis portable --x64 --publish never"
   },
   "devDependencies": {
@@ -19,14 +19,34 @@
     "appId": "ru.pharmshop.vpn",
     "productName": "PharmShop VPN",
     "executableName": "PharmShopVPN",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "src/**/*", "renderer/**/*", "build/tray.png", "package.json"],
-    "extraResources": [{ "from": "resources/xray", "to": "xray", "filter": ["**/*"] }],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "renderer/**/*",
+      "build/tray.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/xray",
+        "to": "xray",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
-      "target": ["nsis", "portable"],
-      "requestedExecutionLevel": "asInvoker",
-      "artifactName": "PharmShopVPN-${version}-${target}.${ext}"
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
       "oneClick": false,
@@ -34,7 +54,25 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PharmShop VPN"
+      "shortcutName": "PharmShop VPN",
+      "artifactName": "PharmShopVPN-${version}-nsis.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "TheSoulsKT",
+        "repo": "pharmshop-app-win"
+      }
+    ],
+    "portable": {
+      "artifactName": "PharmShopVPN-${version}-portable.${ext}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheSoulsKT/pharmshop-app-win.git"
   }
 }

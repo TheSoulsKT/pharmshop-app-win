@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, clipboard, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, clipboard, session, net } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -11,7 +11,10 @@ const { Xray } = require('./src/core/xray');
 const { SysProxy } = require('./src/core/sysproxy');
 const { ping } = require('./src/core/ping');
 const { Tun, isAdmin } = require('./src/core/tun');
+const { Updater } = require('./src/core/updater');
 
+// проверка и загрузка обновлений идёт из главного процесса только с GitHub; страницам окна по-прежнему всё внешнее запрещено их CSP
+const GITHUB_RE = /^https:\/\/(api\.github\.com|github\.com|[a-z0-9-]+\.githubusercontent\.com)\//;
 const CABINET_URL = 'https://pvpn.vitrinka.net/app/plans';
 const HIDDEN = process.argv.includes('--hidden');
 
@@ -20,7 +23,7 @@ let haveLock = app.requestSingleInstanceLock();
 if (!haveLock && !RELAUNCHED) { app.quit(); process.exit(0); }
 
 let win = null, tray = null, quitting = false;
-let store, api, xray, sysproxy, tun, lastBotUrl = '';
+let store, api, xray, sysproxy, tun, upd, lastBotUrl = '';
 const MODES = ['system', 'tun', 'proxy'];
 const logBuf = [];
 const S = {
@@ -48,8 +51,9 @@ function publicState() {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
       socksPort: store.get('socksPort'), httpPort: store.get('httpPort'),
       autostart: store.get('autostart'), startHidden: store.get('startHidden'),
-      autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray')
+      autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray'), autoUpdate: store.get('autoUpdate')
     },
+    update: upd ? upd.state : null,
     dnsPresets: DNS_PRESETS.map(p => ({ title: p.title, note: p.note })),
     xrayAvailable: xray.available(), geoAvailable: xray.geoAvailable(),
     version: app.getVersion(), windows: process.platform === 'win32'
@@ -263,7 +267,7 @@ function setupIpc() {
       next.mode = patch.mode;
     }
     if (Number.isInteger(patch.dns) && patch.dns >= 0 && patch.dns < DNS_PRESETS.length) next.dns = patch.dns;
-    for (const k of ['fragment', 'ipv6', 'bypassRu', 'autostart', 'startHidden', 'autoConnect', 'closeToTray']) if (validBool(patch[k])) next[k] = patch[k];
+    for (const k of ['fragment', 'ipv6', 'bypassRu', 'autostart', 'startHidden', 'autoConnect', 'closeToTray', 'autoUpdate']) if (validBool(patch[k])) next[k] = patch[k];
     const sp = patch.socksPort !== undefined ? patch.socksPort : store.get('socksPort');
     const hp = patch.httpPort !== undefined ? patch.httpPort : store.get('httpPort');
     if (patch.socksPort !== undefined || patch.httpPort !== undefined) {
@@ -275,6 +279,10 @@ function setupIpc() {
     if ('autostart' in next && app.isPackaged) app.setLoginItemSettings({ openAtLogin: next.autostart, args: ['--hidden'] });
     push();
   });
+  handle('update:check', () => { upd.check(); });
+  handle('update:download', () => { upd.download(); });
+  handle('update:install', () => { if (!upd.install()) throw new Error('Обновление ещё не скачано'); });
+  handle('update:open', () => shell.openExternal(upd.pageUrl()));
   handle('external:cabinet', () => shell.openExternal(CABINET_URL));
 }
 
@@ -343,7 +351,7 @@ app.whenReady().then(async () => {
 
   // политика безопасности: ни разрешений, ни внешних загрузок
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
-  session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|devtools|chrome-extension):/.test(d.url) }));
+  session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(file|devtools|chrome-extension):/.test(d.url) && !GITHUB_RE.test(d.url) }));
 
   xray.on('line', l => log('xray', l));
   xray.on('exit', async ({ code, expected }) => {
@@ -362,6 +370,16 @@ app.whenReady().then(async () => {
   // прошлый запуск мог завершиться аварийно с включённым прокси
   if (sysproxy.hasBackup()) { await sysproxy.restore().catch(() => {}); log('proxy', 'восстановлены настройки прокси после аварийного завершения'); }
 
+  upd = new Updater({
+    version: app.getVersion(), packaged: app.isPackaged, portable: !!process.env.PORTABLE_EXECUTABLE_FILE, log,
+    fetchJson: async url => {
+      const r = await net.fetch(url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'PharmShopVPN' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`GitHub вернул ${r.status}`);
+      return r.json();
+    }
+  });
+  upd.on('change', push);
+  upd.schedule(() => app.isPackaged && store.get('autoUpdate'));
   setupIpc();
   createWindow();
   createTray();

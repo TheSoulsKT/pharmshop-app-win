@@ -48,7 +48,7 @@ function render() {
   show('view-main', screen !== 'settings' && !needLogin);
   show('view-settings', screen === 'settings' && !needLogin);
   if (screen === 'settings' && needLogin) screen = 'auto';
-  if (!needLogin) { renderMain(); if (screen === 'settings') renderSettings(); }
+  if (!needLogin) { renderMain(); renderUpdate(); if (screen === 'settings') renderSettings(); }
 }
 
 const MODE_LABEL = { system: 'системный прокси', tun: 'TUN', proxy: 'только прокси' };
@@ -126,6 +126,41 @@ function renderMain() {
   show('empty', !st.servers.length && !st.loading);
 }
 
+// ---------- обновления ----------
+function renderUpdate() {
+  const u = st.update, { h } = UI;
+  const ban = $('upd-banner'), box = $('upd-box');
+  if (!u) { ban.hidden = true; return; }
+  const auto = u.mode === 'auto';
+  const act = u.status === 'available' ? (auto ? ['Скачать', () => call(window.vpn.updDownload)] : ['Открыть страницу', () => call(window.vpn.updOpen)])
+    : u.status === 'ready' ? ['Установить и перезапустить', () => call(window.vpn.updInstall)] : null;
+  const run = fn => async () => { try { await fn(); } catch (e) { toast(e.message); } };
+
+  // плашка на главном экране
+  const key = [u.status, u.version, u.progress].join('|');
+  const showBan = ['available', 'downloading', 'ready'].includes(u.status);
+  ban.hidden = !showBan;
+  if (showBan && ban.dataset.k !== key) {
+    ban.dataset.k = key; ban.textContent = '';
+    const title = u.status === 'downloading' ? `Загрузка обновления… ${u.progress}%` : u.status === 'ready' ? `Версия ${u.version} скачана` : `Доступна версия ${u.version}`;
+    ban.append(Ic.icon('BOLT', 26, Theme.c.accent),
+      h('div', { class: 'upd-text' }, h('b', { text: title }), u.notes && u.status === 'available' ? h('div', { class: 'muted small upd-notes', text: u.notes }) : null,
+        u.status === 'downloading' ? UI.gradBar(Theme.c.accent, Theme.c.accent2 || Theme.c.accent, u.progress / 100) : null),
+      act ? UI.btn(act[0], true, run(act[1])) : null);
+  }
+
+  // раздел в настройках
+  const line = { idle: '', checking: 'Проверяем…', none: 'Установлена последняя версия', available: `Доступна версия ${u.version}`, downloading: `Загрузка ${u.progress}%`, ready: `Версия ${u.version} готова к установке`, error: u.error || 'Не удалось проверить' }[u.status];
+  const k2 = [u.status, u.version, u.progress, u.mode, u.error].join('|');
+  if (box.dataset.k !== k2) {
+    box.dataset.k = k2; box.textContent = '';
+    box.append(h('div', { class: 'card upd-set' },
+      h('div', { class: 'upd-text' }, h('b', { text: `Версия ${u.current}` }), h('div', { class: u.status === 'error' ? 'err-text small' : 'muted small', text: line + (!auto && u.status === 'available' ? ' · автоустановка недоступна в этой сборке' : '') })),
+      act ? UI.btn(act[0], true, run(act[1])) : UI.btn('Проверить', false, run(() => call(window.vpn.updCheck)))));
+    box.firstChild.querySelector('.btn:not(.primary)') && (box.firstChild.querySelector('.btn').disabled = u.status === 'checking');
+  }
+}
+
 function renderSettings() {
   const c = st.settings;
   const sel = $('set-dns');
@@ -138,6 +173,7 @@ function renderSettings() {
   $('set-autoconn').checked = c.autoConnect; $('set-tray').checked = c.closeToTray;
   if (document.activeElement !== $('set-socks')) $('set-socks').value = c.socksPort;
   if (document.activeElement !== $('set-http')) $('set-http').value = c.httpPort;
+  $('set-updauto').checked = c.autoUpdate;
   show('apply-note', st.status === 'connected');
   $('ver').textContent = `Версия ${st.version}`;
 }
@@ -209,7 +245,7 @@ function bind() {
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
 
   $('set-dns').addEventListener('change', e => saveSetting({ dns: parseInt(e.target.value, 10) }));
-  const bool = { 'set-fragment': 'fragment', 'set-ipv6': 'ipv6', 'set-ru': 'bypassRu', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
+  const bool = { 'set-updauto': 'autoUpdate', 'set-fragment': 'fragment', 'set-ipv6': 'ipv6', 'set-ru': 'bypassRu', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
   for (const [id, key] of Object.entries(bool)) $(id).addEventListener('change', e => saveSetting({ [key]: e.target.checked }));
   $('btn-ports').addEventListener('click', () => saveSetting({ socksPort: parseInt($('set-socks').value, 10), httpPort: parseInt($('set-http').value, 10) }).then(() => toast('Порты сохранены')));
 

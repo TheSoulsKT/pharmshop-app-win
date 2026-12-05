@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const DEFAULTS = {
   mode: 'system', dns: 0, fragment: false, ipv6: false, bypassRu: false,
   socksPort: 10808, httpPort: 10809,
-  autostart: false, startHidden: false, autoConnect: false, closeToTray: true,
+  autostart: false, startHidden: false, autoConnect: false, closeToTray: true, autoUpdate: true,
   server: '', subUrl: '', subRaw: '', subAt: 0, hwid: '', refreshEnc: ''
 };
 

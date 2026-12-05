@@ -19,6 +19,10 @@ contextBridge.exposeInMainWorld('vpn', {
   disconnect: () => inv('vpn:disconnect'),
   setSettings: p => inv('settings:set', p),
   openCabinet: () => inv('external:cabinet'),
+  updCheck: () => inv('update:check'),
+  updDownload: () => inv('update:download'),
+  updInstall: () => inv('update:install'),
+  updOpen: () => inv('update:open'),
   onState: cb => { ipcRenderer.on('state', (_e, s) => cb(s)); },
   onLog: cb => { ipcRenderer.on('log', (_e, l) => cb(l)); }
 });
