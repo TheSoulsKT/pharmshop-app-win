@@ -15,8 +15,7 @@ body { background: radial-gradient(900px 420px at 50% -120px, color-mix(in srgb,
 
 header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; }
 .brand { font-weight: 700; font-size: 16px; letter-spacing: .2px; display: flex; align-items: center; gap: 10px; }
-.dot { width: 28px; height: 28px; border-radius: 9px; background: var(--grad); box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 45%, transparent); position: relative; }
-.dot::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; border: 2px solid #fff; border-top-color: transparent; transform: rotate(-45deg); }
+.dot { width: 28px; height: 28px; border-radius: 8px; box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 45%, transparent); }
 main { flex: 1; overflow-y: auto; padding: 4px 18px 20px; }
 h1 { font-size: 24px; margin: 0 0 6px; font-weight: 700; }
 h2 { font-size: 16px; margin: 0; font-weight: 600; }

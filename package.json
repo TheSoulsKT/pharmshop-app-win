@@ -9,7 +9,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run.js && node test/xray.test.js && node test/tun.test.js && node test/update.test.js",
-    "dist": "electron-builder --win nsis portable --x64 --publish never"
+    "dist": "electron-builder --win nsis portable --x64 --publish never",
+    "fetch-core": "node scripts/fetch-core.js"
   },
   "devDependencies": {
     "electron": "^38.0.0",
@@ -55,7 +56,16 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "PharmShop VPN",
-      "artifactName": "PharmShopVPN-${version}-nsis.${ext}"
+      "artifactName": "PharmShopVPN-${version}-nsis.${ext}",
+      "language": "1049",
+      "installerSidebar": "installerSidebar.bmp",
+      "uninstallerSidebar": "uninstallerSidebar.bmp",
+      "installerHeader": "installerHeader.bmp",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "include": "installer.nsh",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     },
     "publish": [
       {
