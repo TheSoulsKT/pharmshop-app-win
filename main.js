@@ -33,7 +33,7 @@ const S = {
   servers: [],              // [{ name, ping }]  (полные данные серверов остаются в процессе)
   list: [],                 // VpnServer[]
   core: { status: 'idle', text: '', error: '' },   // докачка ядра и TUN-компонентов
-  fromCache: false, loading: false, subInfo: null, activeServer: '', activeMode: '', isAdmin: false
+  fromCache: false, loading: false, subInfo: null, subs: [], activeServer: '', activeMode: '', isAdmin: false
 };
 
 function log(tag, msg) {
@@ -47,7 +47,7 @@ function publicState() {
   return {
     status: S.status, error: S.error, busy: S.busy, loading: S.loading, fromCache: S.fromCache,
     servers: S.servers, selected: store.get('server'), activeServer: S.activeServer,
-    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo,
+    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo, subs: subsView(),
     mode: store.get('mode'), activeMode: S.activeMode, isAdmin: S.isAdmin, tunAvailable: tun.available(),
     settings: {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
@@ -116,6 +116,9 @@ function infoOf(s) {
   };
 }
 
+let subsAll = [];            // все подписки кабинета (с ссылками, наружу не уходят)
+const subsView = () => subsAll.map((x, i) => Object.assign({ id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl') }, infoOf(x)));
+
 async function loadServers() {
   const url = store.get('subUrl');
   if (!url) { S.list = []; S.servers = []; S.subInfo = null; push(); return; }
@@ -132,9 +135,12 @@ async function loadServers() {
 
 async function syncAccount() {
   const subs = await api.subscriptions();
-  const s = pickSubscription(subs);
+  subsAll = subs.filter(x => x && typeof x === 'object');
+  // выбранную пользователем подписку не трогаем, пока она есть в кабинете
+  const cur = store.get('subUrl');
+  const s = subsAll.find(x => x.subscription_url && x.subscription_url === cur) || pickSubscription(subsAll);
   S.subInfo = infoOf(s);
-  if (s && s.subscription_url !== store.get('subUrl')) store.set({ subUrl: s.subscription_url, subRaw: '', subAt: 0 });
+  if (s && s.subscription_url !== cur) store.set({ subUrl: s.subscription_url, subRaw: '', subAt: 0 });
   if (!s) { S.list = []; S.servers = []; log('sub', 'в кабинете нет подписок'); push(); return; }
   await loadServers();
 }
@@ -280,15 +286,23 @@ function setupIpc() {
     let p; try { p = new URL(u); } catch (e) { throw new Error('Это не похоже на ссылку'); }
     if (p.protocol !== 'https:' && p.protocol !== 'http:') throw new Error('Ссылка должна начинаться с https://');
     store.set({ subUrl: u, subRaw: '', subAt: 0, server: '' });
-    S.subInfo = null;
+    S.subInfo = null; subsAll = [];
     try { await loadServers(); } catch (e) { store.set({ subUrl: '' }); S.list = []; S.servers = []; push(); throw e; }
   });
   handle('auth:logout', async () => {
     await disconnect(true);
-    api.logout(); S.list = []; S.servers = []; S.subInfo = null; S.status = 'disconnected'; S.error = '';
+    api.logout(); S.list = []; S.servers = []; S.subInfo = null; subsAll = []; S.status = 'disconnected'; S.error = '';
     push();
   });
 
+  handle('sub:use', async id => {
+    const x = Number.isInteger(id) ? subsAll[id] : null;
+    if (!x || !x.subscription_url) throw new Error('У этой подписки нет ссылки: её нельзя выбрать');
+    if (S.busy || S.status === 'connected') throw new Error('Чтобы сменить подписку, сначала отключите VPN');
+    store.set({ subUrl: x.subscription_url, subRaw: '', subAt: 0, server: '' });
+    S.subInfo = infoOf(x); push();
+    await loadServers();
+  });
   handle('sub:refresh', async () => { if (api.loggedIn()) await syncAccount(); else await loadServers(); });
   handle('servers:select', name => {
     if (!S.list.some(x => x.name === name)) throw new Error('Такого сервера нет');

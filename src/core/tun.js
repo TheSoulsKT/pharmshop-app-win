@@ -137,7 +137,7 @@ class Tun extends EventEmitter {
 
       // 2. адаптер
       const proc = this.spawn(path.join(dir, 'tun2socks.exe'),
-        ['-device', `tun://${NAME}`, '-proxy', `socks5://127.0.0.1:${o.socksPort}`, '-loglevel', 'warn'],
+        ['--device', `tun://${NAME}`, '--proxy', `socks5://127.0.0.1:${o.socksPort}`, '--loglevel', 'warn'],
         { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       this.proc = proc;
       const push = d => { for (const l of String(d).split(/\r?\n/)) if (l.trim()) { this.tail.push(l.trim()); if (this.tail.length > 100) this.tail.shift(); this.log('tun2socks', l.trim()); } };

@@ -59,7 +59,7 @@ const t = async (name, fn) => { try { await fn(); n++; console.log('ok  ', name)
     await tun.start({ socksPort: 10808, ips: ['203.0.113.7', '203.0.113.7', '198.51.100.9'], dns: '1.1.1.1' });
     assert.ok(tun.running());
     const sp = calls.find(c => c[0] === 'spawn');
-    assert.deepStrictEqual(sp.slice(2), ['-device', 'tun://PharmVPN', '-proxy', 'socks5://127.0.0.1:10808', '-loglevel', 'warn']);
+    assert.deepStrictEqual(sp.slice(2), ['--device', 'tun://PharmVPN', '--proxy', 'socks5://127.0.0.1:10808', '--loglevel', 'warn']);
     const host1 = idx(calls, c => c[0] === 'route.exe' && c[2] === '203.0.113.7');
     const host2 = idx(calls, c => c[0] === 'route.exe' && c[2] === '198.51.100.9');
     const spawnAt = idx(calls, c => c[0] === 'spawn');

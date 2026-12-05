@@ -3,7 +3,7 @@
 
 const $ = id => document.getElementById(id);
 let st = null;
-let screen = 'auto';          // auto | settings | vpn
+let screen = 'auto';          // auto | settings | vpn | plans
 let tgTimer = null;
 let logsOpen = false;
 let subKey = '';
@@ -56,11 +56,13 @@ function render() {
   show('view-main', screen === 'auto' && !needLogin);
   show('view-settings', screen === 'settings' && !needLogin);
   show('view-vpn', screen === 'vpn' && !needLogin);
+  show('view-plans', screen === 'plans' && !needLogin);
+  show('btn-plans', !needLogin);
   if (screen !== 'auto' && needLogin) screen = 'auto';
   if (needLogin) {
     loginHold.show('login|' + themeKey(), () => Hero.make({ cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram или по почте. Ключ подписки появится здесь', stats: [] }));
   }
-  if (!needLogin) { renderMain(); renderUpdate(); if (screen !== 'auto') renderSettings(); }
+  if (!needLogin) { renderMain(); renderUpdate(); if (screen !== 'auto') renderSettings(); if (screen === 'plans') renderPlans(); }
 }
 
 const MODE_LABEL = { system: 'системный прокси', tun: 'TUN', proxy: 'только прокси' };
@@ -275,6 +277,54 @@ function renderVpn() {
       UI.segmented(['Тихо', 'Ошибки', 'Обычный', 'Подробный'], Math.max(0, lvl.indexOf(c.logLevel)), i => save({ logLevel: lvl[i] }))));
 }
 
+
+// ---------- экран «Подписки и покупка» ----------
+let plansKey = '';
+function renderPlans() {
+  const subs = st.subs || [];
+  const key = JSON.stringify([subs, st.status, st.loading, Theme.c.accent]);
+  if (key === plansKey) return;
+  plansKey = key;
+  const { h } = UI, box = $('plans-body'), C = Theme.c;
+  const cabinet = () => call(window.vpn.openCabinet).catch(e => toast(e.message));
+
+  const card = x => {
+    const ok = x.active && !x.frozen;
+    const stateText = x.frozen ? 'Заморожена' : x.active ? 'Активна' : 'Не активна';
+    const left = x.lifetime ? 'Бессрочная' : x.daysLeft != null ? `Осталось ${UI.fmt.days(x.daysLeft)}` : '';
+    const until = !x.lifetime && x.endDate ? `до ${fmtDate(x.endDate)}` : '';
+    const hasLimit = x.limit && x.limit > 0 && x.used != null;
+    const f = hasLimit ? x.used / x.limit : 0;
+    const tone = x.frozen ? C.cyan : ok ? C.green : C.red;
+    const act = x.current ? h('span', { class: 'badge ok', text: 'Выбрана' })
+      : x.selectable ? UI.btn('Использовать', false, async () => { try { await call(window.vpn.useSub, x.id); toast('Подписка выбрана'); } catch (e) { toast(e.message); } })
+      : h('span', { class: 'muted small', text: 'Нет ссылки' });
+    return h('div', { class: 'plan-card' + (x.current ? ' cur' : ''), vars: { '--c': tone } },
+      h('div', { class: 'pc-ic' }, Ic.icon(x.frozen ? 'SNOW' : x.lifetime ? 'STAR' : 'CROWN', 24)),
+      h('div', { class: 'pc-main' },
+        h('div', { class: 'pc-top' }, h('b', { class: 'pc-name', text: UI.fmt.planName(x.name) || 'Подписка' }), h('span', { class: 'badge ' + (ok ? 'ok' : 'bad'), text: stateText })),
+        h('div', { class: 'muted small', text: [left, until].filter(Boolean).join(' · ') }),
+        hasLimit ? h('div', {}, UI.gradBar(f > 0.9 ? C.red : C.accent, f > 0.9 ? C.amber : C.accent2 || C.accent, f), h('div', { class: 'muted small', text: `${fmtBytes(x.used)} из ${fmtBytes(x.limit)}` })) : (x.used != null ? h('div', { class: 'muted small', text: `Израсходовано ${fmtBytes(x.used)}` }) : null)),
+      h('div', { class: 'pc-act' }, act));
+  };
+
+  const list = subs.length ? subs.map(card)
+    : [h('div', { class: 'card empty-card' }, h('div', { class: 'ec-ic' }, Ic.icon('CROWN', 30)), h('div', { class: 'ec-title', text: 'Подписок пока нет' }),
+        h('div', { class: 'ec-text', text: 'Оформите тариф ниже. После оплаты подписка появится здесь сама' }))];
+
+  box.textContent = '';
+  box.append(
+    h('div', { class: 'sec-title', text: subs.length > 1 ? `Мои подписки (${subs.length})` : 'Моя подписка' }),
+    h('div', { class: 'plan-list' }, list),
+    h('div', { class: 'buy' },
+      h('div', { class: 'buy-ic' }, Ic.icon('CROWN', 30)),
+      h('div', { class: 'buy-t', text: subs.length ? 'Продлить или добавить подписку' : 'Купить подписку' }),
+      h('div', { class: 'buy-s', text: 'Тарифы и оплата открываются в личном кабинете. Вернитесь сюда и нажмите «Обновить»: новая подписка появится в списке.' }),
+      h('div', { class: 'row' },
+        UI.btn(subs.length ? 'Выбрать тариф' : 'Купить', true, cabinet),
+        UI.btn(st.loading ? 'Обновляем…' : 'Обновить список', false, async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } }))));
+}
+
 // ---------- действия ----------
 
 async function pick(name) { try { await call(window.vpn.select, name); } catch (e) { toast(e.message); } }
@@ -332,6 +382,9 @@ function bind() {
   $('btn-settings').addEventListener('click', () => { screen = screen === 'settings' ? 'auto' : 'settings'; render(); });
   $('btn-back').addEventListener('click', () => { screen = 'auto'; render(); });
   $('btn-vpnset').addEventListener('click', () => { screen = 'vpn'; render(); });
+  $('btn-plans').addEventListener('click', () => { screen = screen === 'plans' ? 'auto' : 'plans'; render(); });
+  $('btn-plansmain').addEventListener('click', () => { screen = 'plans'; render(); });
+  $('btn-plans-back').addEventListener('click', () => { screen = 'auto'; render(); });
   $('btn-vpn-back').addEventListener('click', () => { screen = 'auto'; render(); });
 
   $('tg-start').addEventListener('click', startTg);
@@ -400,7 +453,9 @@ function buildAppearance() {
 
 (async function init() {
   $('btn-settings').appendChild(Ic.icon('GEAR', 20));
-  $('vpnset-ic').appendChild(Ic.icon('GEAR', 18));
+  $('vpnset-ic').appendChild(Ic.icon('SLIDERS', 18));
+  $('plansmain-ic').appendChild(Ic.icon('CROWN', 18));
+  $('btn-plans').appendChild(Ic.icon('CROWN', 20));
   $('connect-ic').appendChild(Ic.icon('POWER', 20));
   heroHold = Hero.holder(); $('hero-box').appendChild(heroHold);
   loginHold = Hero.holder(); $('login-hero').appendChild(loginHold);

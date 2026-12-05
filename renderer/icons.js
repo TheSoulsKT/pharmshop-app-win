@@ -44,6 +44,8 @@
     SHIELD: Pth('M12 3L5 6V12C5 16.5 8 19.5 12 21C16 19.5 19 16.5 19 12V6Z') + Pth('M9 12L11.2 14.2L15 10'),
     GLOBE: C(12, 12, 9) + L(3, 12, 21, 12) + Pth('M12 3C8.5 7.5 8.5 16.5 12 21') + Pth('M12 3C15.5 7.5 15.5 16.5 12 21'),
     SLIDERS: L(4, 7, 20, 7) + C(9, 7, 2.3) + L(4, 17, 20, 17) + C(15, 17, 2.3),
+    CROWN: Pth('M4 8.5L8 12.2L12 5L16 12.2L20 8.5L18.4 18.5H5.6Z') + L(6, 21, 18, 21),
+    PLUS: L(12, 5, 12, 19) + L(5, 12, 19, 12),
     BOLT: Pth('M13 2.5L4.5 13.5L11 13.5L10 21.5L18.5 10.5L12 10.5Z'),
     SPEED: Pth('M3 14A9 9 0 0 1 21 14') + L(12, 14, 16.5, 9.5) + C(12, 14, 1.2),
     CLOCK: C(12, 12, 9) + L(12, 7, 12, 12.5) + L(12, 12.5, 15.5, 14.5),
@@ -55,6 +57,9 @@
       C(7.8, 11.2, 1) + C(10.2, 7.6, 1) + C(14.4, 7.6, 1) + C(16.6, 11, 1)
   };
 
+  // у этих иконок первый контур замкнутый: заливаем его полупрозрачным цветом, получается двухтонная иконка
+  const DUO = new Set(['SHIELD', 'GLOBE', 'BOLT', 'WALLET', 'BAG', 'STAR', 'PHONE', 'USERS', 'CLOCK', 'CROWN', 'SLIDERS']);
+
   const tpl = document.createElement('template');
 
   /** SVG-иконка размером size px; цвет берётся из currentColor (или color). */
@@ -63,6 +68,7 @@
     const el = tpl.content.firstChild;
     if (color) el.style.color = color;
     el.classList.add('ic');
+    if (DUO.has(kind)) el.classList.add('duo');
     return el;
   }
 

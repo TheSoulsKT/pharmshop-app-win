@@ -13,6 +13,7 @@
 <header>
   <div class="brand"><img class="dot" src="logo.png" alt="" width="28" height="28" draggable="false">PharmShop VPN</div>
   <div class="hdr-actions">
+    <button id="btn-plans" class="icon-btn" title="Подписки" aria-label="Подписки"></button>
     <button id="btn-settings" class="icon-btn" title="Настройки" aria-label="Настройки"></button>
   </div>
 </header>
@@ -62,7 +63,10 @@
 
     <div id="modes"></div>
     <p id="mode-hint" class="hint center"></p>
-    <button id="btn-vpnset" class="btn wide vpnset" type="button"><span id="vpnset-ic"></span>Настройки VPN</button>
+    <div class="quick">
+      <button id="btn-vpnset" class="btn vpnset" type="button"><span id="vpnset-ic"></span>Настройки VPN</button>
+      <button id="btn-plansmain" class="btn vpnset" type="button"><span id="plansmain-ic"></span>Подписки</button>
+    </div>
     <div id="warn-tun" class="warn" hidden></div>
 
     <div id="main-err" class="err" hidden></div>
@@ -88,6 +92,12 @@
     </div>
     <ul id="servers" class="servers"></ul>
     <div id="empty" hidden></div>
+  </section>
+
+  <!-- подписки и покупка -->
+  <section id="view-plans" hidden>
+    <div class="row between"><h1>Подписки</h1><button id="btn-plans-back" class="btn small">Назад</button></div>
+    <div id="plans-body"></div>
   </section>
 
   <!-- настройки VPN -->
