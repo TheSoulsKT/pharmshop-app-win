@@ -38,7 +38,31 @@
     theme: 1,        // 1 — тёмная, 2 — светлая, 0 — как в системе
     skin: 0, accent: 0, textSize: 1, corner: 1,
     anim: true, fx: true, fxDensity: 1,
-    cat: 0, maskLink: false
+    cat: 0, maskLink: false, hideBanner: false
+  };
+
+
+  // ---- сезонная плашка на главном экране (Theme.banner() в Android) ----
+  const B = (title, sub, c1, c2, on, onSub) => ({ title, sub, c1, c2, on, onSub });
+  const newYearWindow = () => {
+    const d = new Date(), m = d.getMonth(), day = d.getDate();
+    return m === 11 || (m === 0 && day <= 20) || (m === 10 && day >= 15);
+  };
+  const NEW_YEAR = B('🎄 С наступающим Новым годом!', 'Пусть в новом году интернет будет быстрым и свободным ⭐', '#C62F3E', '#1F7A4D', '#FFFFFF', '#E8F5EC');
+  const BANNERS = {
+    1: B('🍂 Золотая осень', 'Тёплые вечера и стабильное соединение', '#B5541C', '#7A2E12', '#FFFFFF', '#FFE8D2'),
+    2: NEW_YEAR,
+    3: B('☀️ Лето в PharmShop', 'Скорость — как солнечные лучи', '#FF9A1F', '#E5533D', '#FFFFFF', '#FFF1D6'),
+    4: B('🌸 Весна пришла', 'Пусть всё расцветает — и соединение тоже', '#E0579B', '#8E4FD6', '#FFFFFF', '#FDE7F2'),
+    5: B('🚀 Полёт нормальный', 'Пинг ближе, чем кажется', '#3A2C9E', '#12154A', '#FFFFFF', '#D9DBFF'),
+    6: B('🎤 VPN on the beat', 'Быстрое соединение — без лишних слов', '#D4FF00', '#7CFF3A', '#000000', '#1E2A00'),
+    7: B('⚔️ Да начнётся бой', 'Низкий пинг — для тех, кто в игре', '#A3231A', '#2A0B0A', '#FFFFFF', '#FFD9D2'),
+    8: B('🔫 Раунд за нами', 'Пинг как у лучших: чем ниже, тем лучше', '#B86A00', '#1E2530', '#FFFFFF', '#FFE2B8'),
+    9: B('🌴 Закат, неон и VPN', 'Вайб большого города — без пробок', '#FF4FA3', '#6B3DFF', '#FFFFFF', '#FFE3F1'),
+    10: B('🔥 Добро пожаловать в Ад', 'Здесь жарко, а соединение стабильное', '#D62E0F', '#4A0C06', '#FFFFFF', '#FFD9CC'),
+    11: B('🟩 Проснись…', 'Трафик ближе, чем кажется', '#00843A', '#021A0B', '#FFFFFF', '#B8FFD0'),
+    12: B('🌆 Ночной город', 'Неон, хром и защищённый трафик', '#FCEE0A', '#FF2E93', '#000000', '#2A2400'),
+    13: B('🌊 Спокойно, как на дне', 'Соединение держится само', '#0E7FA6', '#06223F', '#FFFFFF', '#CFF3FA')
   };
 
   const KEY = 'pv.ui';
@@ -99,6 +123,12 @@
     /** Цвет, подмешанный к фону карточки (mix в Ui.kt). */
     mix(c, amount) { return T.mixHex(T.c.card, c, amount); },
     edge(c) { return T.mixHex(T.c.line, c, 0.55); },
+    /** Плашка текущего оформления; у «Стандарта» — новогодняя в сезон; null — без плашки. */
+    banner() {
+      if (prefs.hideBanner) return null;
+      if (T.skin.id === 0) return newYearWindow() ? NEW_YEAR : null;
+      return BANNERS[T.skin.id] || null;
+    },
     /** Второй цвет градиента главных кнопок: акцент, смешанный с фиолетовым. */
     violetMix(base) { return T.mixHex(base, '#8B7CFF', 0.4); }
   };

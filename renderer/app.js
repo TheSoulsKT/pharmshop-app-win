@@ -9,6 +9,7 @@ let logsOpen = false;
 let subKey = '';
 const MODES = ['system', 'tun', 'proxy'];
 let modeTabs = null, loginTabs = null;
+let heroHold = null, loginHold = null, prevStatus = null;
 
 async function call(fn, ...args) {
   const r = await fn(...args);
@@ -40,6 +41,13 @@ function daysWord(n) {
 
 // ---------- отрисовка ----------
 
+const themeKey = () => [Theme.skin.id, Theme.light ? 1 : 0, Theme.c.accent, Theme.prefs().cat, Theme.prefs().anim].join(',');
+function renderSeason() {
+  const box = $('season'); box.textContent = '';
+  const b = Hero.banner();
+  if (b) box.appendChild(b);
+}
+
 function render() {
   if (!st) return;
   const needLogin = !st.hasSub && !st.loggedIn;
@@ -48,6 +56,9 @@ function render() {
   show('view-main', screen !== 'settings' && !needLogin);
   show('view-settings', screen === 'settings' && !needLogin);
   if (screen === 'settings' && needLogin) screen = 'auto';
+  if (needLogin && screen !== 'settings') {
+    loginHold.show('login|' + themeKey(), () => Hero.make({ cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram или по почте. Ключ подписки появится здесь', stats: [] }));
+  }
   if (!needLogin) { renderMain(); renderUpdate(); if (screen === 'settings') renderSettings(); }
 }
 
@@ -62,11 +73,38 @@ function modeHint() {
 function renderMain() {
   const btn = $('connect');
   const s = st.status;
-  btn.className = 'power' + (s === 'connected' ? ' connected' : s === 'connecting' ? ' connecting' : s === 'error' ? ' error' : '');
-  btn.disabled = st.busy || (s !== 'connected' && (!st.servers.length || !st.xrayAvailable || !st.windows || (st.mode === 'tun' && !st.tunAvailable)));
+  const canConnect = !(st.busy || (s !== 'connected' && (!st.servers.length || !st.xrayAvailable || !st.windows || (st.mode === 'tun' && !st.tunAvailable))));
+  btn.disabled = !canConnect || s === 'connecting';
+  btn.classList.toggle('stop', s === 'connected');
   btn.setAttribute('aria-label', s === 'connected' ? 'Отключить' : 'Подключить');
-  $('status').textContent = { disconnected: 'Отключено', connecting: 'Подключение…', connected: 'Подключено', error: 'Ошибка' }[s];
-  $('status-sub').textContent = s === 'connected' ? `${st.activeServer} · ${MODE_LABEL[st.activeMode] || ''}` : (s === 'disconnected' && st.servers.length ? `Сервер: ${st.selected}` : '');
+  $('connect-text').textContent = s === 'connected' ? 'Отключить' : s === 'connecting' ? 'Подключаемся…' : 'Подключить';
+
+  // карточка с котом
+  const si0 = st.subInfo;
+  const react = prevStatus && prevStatus !== s ? (s === 'connected' ? 1 : s === 'error' ? 3 : s === 'connecting' ? 4 : prevStatus === 'connected' ? 2 : 0) : 0;
+  prevStatus = s;
+  const noSub = !st.servers.length && !st.loading;
+  let hs;
+  if (noSub) {
+    hs = si0 && si0.frozen
+      ? { cs: 1, title: 'Подписка заморожена', sub: 'Разморозьте её в личном кабинете, чтобы снова пользоваться VPN' }
+      : { cs: 2, title: 'Нет активной подписки', sub: 'Оформите тариф в личном кабинете — ключ появится здесь сразу после оплаты' };
+  } else {
+    const plan = si0 && si0.name ? UI.fmt.planName(si0.name) : '';
+    const where = s === 'connected' ? [plan, st.activeServer, MODE_LABEL[st.activeMode]].filter(Boolean).join(' · ') : '';
+    hs = s === 'connected' ? { cs: 0, title: 'Защита включена', sub: where }
+      : s === 'connecting' ? { cs: 4, title: 'Подключаемся…', sub: 'Кот просыпается, секунду' }
+      : s === 'error' ? { cs: 3, title: 'Не удалось подключиться', sub: String(st.error || 'Попробуйте ещё раз').split('\n')[0].slice(0, 90) }
+      : { cs: 3, title: 'VPN выключен', sub: 'Нажмите «Подключить» — и кот проснётся' };
+  }
+  if (si0 && hs.cs !== 1 && hs.cs !== 2) {
+    hs.stats = [
+      ['Осталось', si0.lifetime ? 'Бессрочно' : si0.daysLeft != null ? UI.fmt.days(si0.daysLeft) : '—'],
+      ['Действует до', si0.lifetime ? '∞' : UI.fmt.date(si0.endDate) || '—'],
+      ['Серверов', String(st.servers.length)]
+    ];
+  }
+  heroHold.show([hs.cs, hs.title, hs.sub, JSON.stringify(hs.stats || ''), themeKey()].join('|'), () => Hero.make(Object.assign({ react }, hs)));
   modeTabs.select(MODES.indexOf(st.mode), true);
   $('modes').classList.toggle('locked', st.busy || s === 'connected');
   $('mode-hint').textContent = modeHint();
@@ -298,16 +336,26 @@ function buildAppearance() {
     h('div', { class: 'swatches' },
       h('button', { type: 'button', class: 'sw auto' + (!pr.accent ? ' on' : ''), title: 'Как в теме', onclick: () => set({ accent: 0 }) }),
       Theme.ACCENTS.map(a => h('button', { type: 'button', class: 'sw' + (pr.accent === a.id ? ' on' : ''), title: a.title, vars: { '--c': a.dark }, onclick: () => set({ accent: a.id }) }))),
+    h('div', { class: 'sec-title', text: 'Кот-аватарка' }),
+    h('div', { class: 'cats' }, window.CATS.map((c, i) => h('button', { type: 'button', class: 'chip' + (pr.cat === i ? ' primary' : ''), onclick: () => set({ cat: i }) },
+      (() => { const m = h('span', { class: 'cat-mini' }, Ic.cat(i, 46)); m.style.background = c.bg; return m; })(), c.title))),
     h('div', { class: 'sec-title', text: 'Размер текста и скругление' }),
     seg(['Мелкий', 'Обычный', 'Крупный'], [0, 1, 2], 'textSize'),
     seg(['Острые', 'Обычные', 'Круглые'], [0, 1, 2], 'corner'),
+    UI.switchRow('Сезонная плашка', 'Поздравление на главном экране', !pr.hideBanner, v => set({ hideBanner: !v })),
     UI.switchRow('Анимации', null, pr.anim, v => set({ anim: v })),
     UI.switchRow('Анимированный фон', 'Снег, листья, звёзды и т. д. по теме', pr.fx, v => set({ fx: v })),
-    h('div', { class: 'sr-sub', text: 'Плотность фона' }), seg(['Редкий', 'Обычный', 'Густой'], [0, 1, 2], 'fxDensity'));
+    h('div', { class: 'sr-sub', text: 'Плотность фона' }), seg(['Редкий', 'Обычный', 'Густой'], [0, 1, 2], 'fxDensity'),
+    h('div', { class: 'row', style: { marginTop: '10px' } }, UI.btn('Показать заставку', false, () => Splash.show())));
 }
 
 (async function init() {
   $('btn-settings').appendChild(Ic.icon('GEAR', 20));
+  $('connect-ic').appendChild(Ic.icon('POWER', 20));
+  heroHold = Hero.holder(); $('hero-box').appendChild(heroHold);
+  loginHold = Hero.holder(); $('login-hero').appendChild(loginHold);
+  renderSeason();
+  document.addEventListener('themechange', () => { renderSeason(); if (st) render(); });
   Fx.init($('fx'));
   buildAppearance();
   loginTabs = UI.tabs(['Telegram', 'Почта', 'Ссылка'], ['SEND' in Ic.names ? 'SEND' : 'BOLT', 'WALLET', 'LINK'], 0, i => setTab(['tg', 'mail', 'url'][i]));
@@ -325,4 +373,5 @@ function buildAppearance() {
     el.appendChild(w); setTimeout(() => w.remove(), 600);
   });
   try { st = await call(window.vpn.state); render(); } catch (e) { toast(e.message); }
+  Splash.showIfFirstRun();
 })();

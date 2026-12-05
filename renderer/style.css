@@ -55,15 +55,6 @@ label.check small { color: var(--muted); display: block; }
 .warn { background: rgba(245,184,61,.1); border: 1px solid rgba(245,184,61,.35); color: var(--amber); padding: 10px 14px; border-radius: 12px; margin: 10px 0; }
 
 /* главный экран */
-.hero { text-align: center; padding: 26px 12px 18px; margin: 4px 0 14px; background: radial-gradient(260px 160px at 50% 38%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%), var(--panel); border: 1px solid var(--line); border-radius: 26px; }
-.power { width: 128px; height: 128px; border-radius: 50%; border: 0; background: var(--panel2); color: var(--muted); cursor: pointer; transition: all .25s; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 8px rgba(255,255,255,.03), inset 0 0 0 2px var(--line); }
-.power:hover:not(:disabled) { color: #fff; background: var(--grad); box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 14%, transparent), 0 8px 28px color-mix(in srgb, var(--accent) 45%, transparent); }
-.power:disabled { cursor: default; opacity: .6; }
-.power.connecting { background: var(--panel2); color: var(--warn); box-shadow: 0 0 0 8px rgba(245,184,61,.1), inset 0 0 0 2px var(--warn); animation: pulse 1.3s infinite; }
-.power.connected { background: linear-gradient(135deg, var(--ok), color-mix(in srgb, var(--ok), #000 22%)); color: #fff; box-shadow: 0 0 0 8px color-mix(in srgb, var(--ok) 15%, transparent), 0 8px 32px color-mix(in srgb, var(--ok) 45%, transparent); }
-.power.error { color: var(--err); box-shadow: 0 0 0 8px rgba(255,107,107,.1), inset 0 0 0 2px var(--err); }
-@keyframes pulse { 50% { box-shadow: 0 0 0 16px rgba(245,184,61,.05), inset 0 0 0 2px var(--warn); } }
-.status { font-size: 22px; font-weight: 700; margin-top: 16px; }
 .center { text-align: center; }
 #mode-hint { margin: 8px 4px 0; }
 
@@ -181,13 +172,6 @@ html[data-anim="0"] *, html[data-anim="0"] *::before, html[data-anim="0"] *::aft
 .ec-ic { color: var(--accent); width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ec-title { font-size: 17px; font-weight: 700; } .ec-text { color: var(--mute); margin-bottom: 6px; }
 
-/* ---- расходящиеся кольца у кнопки питания ---- */
-.hero { position: relative; overflow: hidden; }
-.power { position: relative; }
-.power.connected::before, .power.connected::after, .power.connecting::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--ok); animation: wave 2.6s ease-out infinite; pointer-events: none; }
-.power.connected::after { animation-delay: 1.3s; }
-.power.connecting::before { border-color: var(--warn); animation-duration: 1.2s; }
-@keyframes wave { from { transform: scale(1); opacity: .6; } to { transform: scale(1.7); opacity: 0; } }
 
 /* ---- обновления ---- */
 .card.upd, .card.upd-set { display: flex; align-items: center; gap: 14px; }
@@ -198,3 +182,52 @@ html[data-anim="0"] *, html[data-anim="0"] *::before, html[data-anim="0"] *::aft
 
 .core-warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .core-warn span { flex: 1; white-space: pre-wrap; }
+
+/* ---- кот-аватарка (CatHeroView): размеры как в Android, центр — через margin, чтобы анимации не ломали позицию ---- */
+.cat-hero { position: relative; height: 148px; width: 100%; }
+.cat-hero > * { position: absolute; left: 50%; top: 50%; }
+.cat-glow { width: 152px; height: 152px; margin: -76px 0 0 -76px; border-radius: 50%; pointer-events: none; }
+.cat-ring { width: 92px; height: 92px; margin: -46px 0 0 -46px; border: 2px solid; border-radius: 50%; pointer-events: none; }
+.cat-ring.burst { border-width: 3px; }
+.cat-box { width: 88px; height: 88px; margin: -44px 0 0 -44px; cursor: pointer; outline: none; }
+.cat-box:focus-visible .cat-badge { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cat-badge { position: relative; width: 88px; height: 88px; border-radius: 50%; box-sizing: border-box; }
+.cat-img { position: absolute; left: 50%; top: 50%; width: 112px; height: 112px; margin: -56px 0 0 -56px; }
+.cat-state { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; translate: 31px 31px; border: 3px solid; border-radius: 50%; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
+.cat-z { font-weight: 700; pointer-events: none; }
+
+/* ---- карточка-шапка и сезонная плашка ---- */
+.vhero-box { position: relative; margin: 4px 0 14px; }
+.vhero { border: 1px solid var(--line); border-radius: calc(26px * var(--k)); padding: 12px 16px 16px; text-align: center; }
+.vhero-title { font-size: 20px; font-weight: 700; }
+.vhero-sub { color: var(--mute); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; user-select: text; }
+.vhero-stats { display: flex; gap: 8px; margin-top: 14px; }
+.vstat { flex: 1; min-width: 0; background: color-mix(in srgb, var(--bg) 67%, transparent); border: 1px solid var(--line); border-radius: calc(14px * var(--k)); padding: 9px 6px; }
+.vstat small { display: block; font-size: 11px; color: var(--mute); }
+.vstat b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.season-banner { display: flex; flex-direction: column; gap: 2px; border-radius: calc(18px * var(--k)); padding: 14px 18px; margin: 4px 0 14px; }
+.season-banner b { font-size: 17px; } .season-banner span { font-size: 13px; }
+#login-hero { margin: 4px 0 6px; }
+
+/* ---- кнопка «Подключить» ---- */
+#connect { width: 100%; padding: 14px 22px; font-size: 15px; margin-bottom: 4px; transition: background .25s, box-shadow .25s, opacity .2s; }
+#connect.stop { background: var(--panel2); color: var(--text); border: 1px solid var(--line); box-shadow: none; }
+#connect.stop .shine { display: none; }
+#connect:disabled { opacity: .6; cursor: default; }
+
+/* ---- выбор кота ---- */
+.cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(122px, 1fr)); gap: 8px; }
+.cat-mini { position: relative; width: 36px; height: 36px; border-radius: 50%; flex: none; overflow: hidden; border: 2px solid transparent; }
+.cat-mini svg { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+.chip.primary .cat-mini { border-color: var(--accent); }
+
+/* ---- заставка ---- */
+.splash { position: fixed; inset: 0; z-index: 100; background: var(--bg); outline: none; overflow: hidden; cursor: pointer; }
+.splash-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.splash-col { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(calc(-50% - 70px)); display: flex; flex-direction: column; align-items: center; }
+.splash-line { height: 110px; width: 100%; max-width: 560px; margin-top: 30px; padding: 0 16px; display: flex; align-items: center; justify-content: center; text-align: center; }
+.wave-line { font-weight: 700; line-height: 1.12; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 .28em; }
+.wave-word { display: inline-flex; white-space: nowrap; }
+.wave-ch { display: inline-block; color: var(--text); } .wave-ch.acc { color: var(--accent); }
+.splash-tag { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; letter-spacing: .25em; color: var(--accent); padding: 5px 12px 5px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 47%, transparent); }
+.splash-hint { position: absolute; bottom: 40px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--mute); }

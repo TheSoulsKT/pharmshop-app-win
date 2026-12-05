@@ -46,6 +46,7 @@
     CLOCK: C(12, 12, 9) + L(12, 7, 12, 12.5) + L(12, 12.5, 15.5, 14.5),
     STAR: star,
     GEAR: C(12, 12, 3) + C(12, 12, 6.6) + rays(6.6, 9.6),
+    POWER: Pth('M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0'),
     BACK: Pth('M15 5L8 12L15 19'),
     PALETTE: Pth('M12 3.5A8.5 8.5 0 1 0 12 20.5C13.4 20.5 14 19.6 13.5 18.4C13 17.2 13.8 16 15.2 16L17 16A3.5 3.5 0 0 0 20.5 12.5C20.5 7.5 16.7 3.5 12 3.5Z') +
       C(7.8, 11.2, 1) + C(10.2, 7.6, 1) + C(14.4, 7.6, 1) + C(16.6, 11, 1)
@@ -64,7 +65,7 @@
 
   /** Кот-аватарка: SVG выбранного значка. */
   function cat(index, size) {
-    const c = window.CATS[index] || window.CATS[0];
+    const c = (window.CATS || [])[index] || (window.CATS || [])[0] || { vb: '0 0 108 108', body: '' };
     tpl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${c.vb}" width="${size}" height="${size}" aria-hidden="true">${c.body}</svg>`;
     return tpl.content.firstChild;
   }

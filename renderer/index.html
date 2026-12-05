@@ -19,8 +19,7 @@
 <main>
   <!-- вход -->
   <section id="view-login" hidden>
-    <h1>Вход</h1>
-    <p class="muted">Войдите в личный кабинет VPN или вставьте ссылку подписки.</p>
+    <div id="login-hero"></div>
     <div id="login-tabs"></div>
 
     <div class="pane" id="pane-tg">
@@ -56,13 +55,9 @@
   <section id="view-main" hidden>
     <div id="upd-banner" class="card upd" hidden></div>
 
-    <div class="hero">
-      <button id="connect" class="power" aria-label="Подключить">
-        <svg viewBox="0 0 24 24" width="54" height="54" aria-hidden="true"><path d="M12 3v9M6.4 6.6a8 8 0 1 0 11.2 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
-      <div id="status" class="status">Отключено</div>
-      <div id="status-sub" class="muted"></div>
-    </div>
+    <div id="season"></div>
+    <div id="hero-box"></div>
+    <button id="connect" class="pbtn rip press" type="button" aria-label="Подключить"><i class="shine" aria-hidden="true"></i><span id="connect-ic"></span><span id="connect-text">Подключить</span></button>
 
     <div id="modes"></div>
     <p id="mode-hint" class="hint center"></p>
@@ -132,9 +127,12 @@
 <div id="toast-root"></div>
 <div id="sheet-root"></div>
 <script src="theme.js"></script>
+<script src="cats.js"></script>
 <script src="icons.js"></script>
 <script src="fx.js"></script>
 <script src="ui.js"></script>
+<script src="hero.js"></script>
+<script src="splash.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
