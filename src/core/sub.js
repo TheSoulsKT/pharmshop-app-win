@@ -234,4 +234,19 @@ function endpoint(s) {
   return null;
 }
 
-module.exports = { parse, endpoint, SubException, DeviceRejected, DeviceLimit };
+/** Все адреса серверов конфига (для TUN: к ним нужен маршрут в обход туннеля). */
+function allEndpoints(s) {
+  const out = [];
+  try {
+    const obs = s.outbound ? [s.outbound] : (s.full && s.full.outbounds) || [];
+    for (const o of obs) {
+      if (['freedom', 'blackhole', 'dns', 'loopback'].includes(o.protocol)) continue;
+      const st = o.settings; if (!st) continue;
+      const list = st.vnext || st.servers || [st];
+      for (const e of list) if (e && e.address && e.port > 0) out.push([String(e.address), e.port]);
+    }
+  } catch (e) { /* нестандартный конфиг */ }
+  return out;
+}
+
+module.exports = { parse, endpoint, allEndpoints, SubException, DeviceRejected, DeviceLimit };

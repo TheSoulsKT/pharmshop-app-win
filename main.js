@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, safeStorage, clipboard, session } = require('electron');
 const path = require('path');
+const { spawn } = require('child_process');
 
 const { Store } = require('./src/core/store');
 const { VpnApi } = require('./src/core/api');
@@ -9,21 +10,25 @@ const { buildConfig, DNS_PRESETS } = require('./src/core/config');
 const { Xray } = require('./src/core/xray');
 const { SysProxy } = require('./src/core/sysproxy');
 const { ping } = require('./src/core/ping');
+const { Tun, isAdmin } = require('./src/core/tun');
 
 const CABINET_URL = 'https://pvpn.vitrinka.net/app/plans';
 const HIDDEN = process.argv.includes('--hidden');
 
-if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+const RELAUNCHED = process.argv.includes('--relaunched');   // запущен заново с правами администратора для режима TUN
+let haveLock = app.requestSingleInstanceLock();
+if (!haveLock && !RELAUNCHED) { app.quit(); process.exit(0); }
 
 let win = null, tray = null, quitting = false;
-let store, api, xray, sysproxy, lastBotUrl = '';
+let store, api, xray, sysproxy, tun, lastBotUrl = '';
+const MODES = ['system', 'tun', 'proxy'];
 const logBuf = [];
 const S = {
   status: 'disconnected',   // disconnected | connecting | connected | error
   error: '', busy: false,
   servers: [],              // [{ name, ping }]  (полные данные серверов остаются в процессе)
   list: [],                 // VpnServer[]
-  fromCache: false, loading: false, subInfo: null, activeServer: ''
+  fromCache: false, loading: false, subInfo: null, activeServer: '', activeMode: '', isAdmin: false
 };
 
 function log(tag, msg) {
@@ -38,6 +43,7 @@ function publicState() {
     status: S.status, error: S.error, busy: S.busy, loading: S.loading, fromCache: S.fromCache,
     servers: S.servers, selected: store.get('server'), activeServer: S.activeServer,
     loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo,
+    mode: store.get('mode'), activeMode: S.activeMode, isAdmin: S.isAdmin, tunAvailable: tun.available(),
     settings: {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
       socksPort: store.get('socksPort'), httpPort: store.get('httpPort'),
@@ -111,10 +117,40 @@ async function pingAll() {
 
 // ---------- подключение ----------
 
-function fail(msg) { S.status = 'error'; S.error = msg; S.activeServer = ''; log('vpn', msg.split('\n')[0]); push(); }
+function fail(msg) { S.status = 'error'; S.error = msg; S.activeServer = ''; S.activeMode = ''; log('vpn', msg.split('\n')[0]); push(); }
+
+/** Запускает копию приложения с правами администратора (окно UAC). true — копия запущена, эту можно закрывать. */
+function relaunchElevated() {
+  return new Promise(resolve => {
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    const args = (app.isPackaged ? [] : [app.getAppPath()]).concat(['--relaunched', '--connect']);
+    const q = x => `'${String(x).replace(/'/g, "''")}'`;
+    const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${q(exe)} -ArgumentList ${args.map(q).join(',')} -Verb RunAs`;
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, stdio: 'ignore' });
+    p.on('error', () => resolve(false));
+    p.on('exit', code => resolve(code === 0));
+  });
+}
+
+async function elevate() {
+  S.busy = true; S.error = ''; S.status = 'connecting'; push();
+  log('tun', 'для режима TUN нужны права администратора, запрашиваю у Windows');
+  const ok = await relaunchElevated();
+  if (ok) { quitting = true; app.quit(); return; }   // новая копия сама подключится (--connect)
+  S.busy = false;
+  fail('Для режима TUN нужны права администратора. Запрос Windows отклонён.');
+}
+
+async function stopAll() {
+  await tun.stop();          // сначала маршруты: трафик снова идёт напрямую
+  await xray.stop();
+  await sysproxy.restore();
+}
 
 async function connect() {
   if (S.busy || S.status === 'connected') return;
+  const mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'system';
+  if (mode === 'tun' && process.platform === 'win32' && !(await isAdmin())) return elevate();
   S.busy = true; S.error = ''; S.status = 'connecting'; push();
   try {
     if (!sysproxy.supported()) throw new Error('Подключение работает только в Windows');
@@ -124,19 +160,25 @@ async function connect() {
     const opts = {
       dns: store.get('dns'), ipv6: store.get('ipv6'), fragment: store.get('fragment'),
       bypassRu: store.get('bypassRu'), geoAvailable: xray.geoAvailable(),
-      socksPort: store.get('socksPort'), httpPort: store.get('httpPort')
+      socksPort: store.get('socksPort'), httpPort: store.get('httpPort'), tun: mode === 'tun', pins: {}
     };
-    await xray.start(buildConfig(server, opts), opts.httpPort);
-    try {
-      await sysproxy.enable(opts.httpPort);
-    } catch (e) {
-      await xray.stop();
-      throw new Error('Не удалось включить системный прокси: ' + e.message);
+    if (mode === 'tun') {
+      if (!tun.available()) throw new Error('Для режима TUN не найдены tun2socks.exe и wintun.dll. Переустановите приложение или выберите другой режим');
+      const hosts = sub.allEndpoints(server).map(e => e[0]);
+      if (!hosts.length) throw new Error('Не удалось определить адрес сервера для режима TUN');
+      opts.pins = await tun.resolveHosts(hosts);   // имя сервера нельзя резолвить уже внутри туннеля
     }
-    S.status = 'connected'; S.activeServer = server.name;
-    log('vpn', `подключено: ${server.name}`);
+    await xray.start(buildConfig(server, opts), opts.socksPort);
+    if (mode === 'system') {
+      try { await sysproxy.enable(opts.httpPort); }
+      catch (e) { throw new Error('Не удалось включить системный прокси: ' + e.message); }
+    } else if (mode === 'tun') {
+      await tun.start({ socksPort: opts.socksPort, ips: Object.values(opts.pins), dns: DNS_PRESETS[opts.dns].servers[0] });
+    }
+    S.status = 'connected'; S.activeServer = server.name; S.activeMode = mode;
+    log('vpn', `подключено: ${server.name} (${mode})`);
   } catch (e) {
-    try { await xray.stop(); await sysproxy.restore(); } catch (e2) { /* уже остановлено */ }
+    try { await stopAll(); } catch (e2) { /* уже остановлено */ }
     fail(e.message || String(e));
   } finally { S.busy = false; push(); }
 }
@@ -144,11 +186,8 @@ async function connect() {
 async function disconnect(silent) {
   if (S.busy && !silent) return;
   S.busy = true; push();
-  try {
-    await xray.stop();
-    await sysproxy.restore();
-  } catch (e) { log('vpn', 'ошибка при отключении: ' + e.message); }
-  S.status = 'disconnected'; S.activeServer = ''; S.busy = false;
+  try { await stopAll(); } catch (e) { log('vpn', 'ошибка при отключении: ' + e.message); }
+  S.status = 'disconnected'; S.activeServer = ''; S.activeMode = ''; S.busy = false;
   if (!silent) log('vpn', 'отключено');
   push();
 }
@@ -218,6 +257,11 @@ function setupIpc() {
   handle('settings:set', patch => {
     if (!patch || typeof patch !== 'object') return;
     const next = {};
+    if (patch.mode !== undefined) {
+      if (!MODES.includes(patch.mode)) throw new Error('Неизвестный режим');
+      if (S.busy || S.status === 'connected') throw new Error('Режим можно менять только при отключённом VPN');
+      next.mode = patch.mode;
+    }
     if (Number.isInteger(patch.dns) && patch.dns >= 0 && patch.dns < DNS_PRESETS.length) next.dns = patch.dns;
     for (const k of ['fragment', 'ipv6', 'bypassRu', 'autostart', 'startHidden', 'autoConnect', 'closeToTray']) if (validBool(patch[k])) next[k] = patch[k];
     const sp = patch.socksPort !== undefined ? patch.socksPort : store.get('socksPort');
@@ -252,11 +296,11 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.once('ready-to-show', () => { if (!(HIDDEN || store.get('startHidden')) || !app.isPackaged) win.show(); });
+  win.once('ready-to-show', () => { if (RELAUNCHED || !(HIDDEN || store.get('startHidden')) || !app.isPackaged) win.show(); });
   win.on('close', e => {
     if (!quitting && store.get('closeToTray')) { e.preventDefault(); win.hide(); }
   });
-  win.on('session-end', () => { xray.stopSync(); sysproxy.restoreSync(); });
+  win.on('session-end', () => { tun.stopSync(); xray.stopSync(); sysproxy.restoreSync(); });
   win.webContents.on('did-finish-load', push);
 }
 
@@ -284,12 +328,18 @@ function createTray() {
 app.on('second-instance', showWindow);
 
 app.whenReady().then(async () => {
+  if (!haveLock) {   // копия с правами администратора ждёт, пока выйдет прежняя
+    for (let i = 0; i < 25 && !haveLock; i++) { await new Promise(r => setTimeout(r, 400)); haveLock = app.requestSingleInstanceLock(); }
+    if (!haveLock) { app.quit(); return; }
+  }
   const ud = app.getPath('userData');
   store = new Store(ud, safeStorage);
   api = new VpnApi(store, log);
   const res = process.resourcesPath;
   xray = new Xray([path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || ''], path.join(ud, 'run'));
   sysproxy = new SysProxy(ud);
+  tun = new Tun({ dirs: [path.join(res || '', 'xray'), path.join(__dirname, 'resources', 'xray'), process.env.XRAY_DIR || ''], log });
+  isAdmin().then(v => { S.isAdmin = v; push(); });
 
   // политика безопасности: ни разрешений, ни внешних загрузок
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
@@ -299,8 +349,14 @@ app.whenReady().then(async () => {
   xray.on('exit', async ({ code, expected }) => {
     if (expected) return;
     log('xray', `ядро завершилось (код ${code})`);
-    try { await sysproxy.restore(); } catch (e) { /* ничего */ }
+    try { await tun.stop(); await sysproxy.restore(); } catch (e) { /* ничего */ }
     if (S.status === 'connected' || S.status === 'connecting') fail('Ядро Xray неожиданно остановилось.\n' + xray.lastLines());
+  });
+  tun.on('exit', async ({ code, expected }) => {
+    if (expected) return;
+    log('tun', `tun2socks завершился (код ${code})`);
+    try { await tun.stop(); await xray.stop(); } catch (e) { /* ничего */ }
+    if (S.status === 'connected' || S.status === 'connecting') fail('Туннель TUN неожиданно остановился.\n' + tun.lastLines());
   });
 
   // прошлый запуск мог завершиться аварийно с включённым прокси
@@ -323,9 +379,9 @@ app.whenReady().then(async () => {
     } catch (e) { /* копия повреждена */ }
     (api.loggedIn() ? syncAccount() : loadServers())
       .catch(e => log('sub', e.message))
-      .finally(() => { if (store.get('autoConnect') && S.list.length) connect(); });
+      .finally(() => { if ((store.get('autoConnect') || process.argv.includes('--connect')) && S.list.length) connect(); });
   }
 });
 
-app.on('before-quit', () => { quitting = true; xray && xray.stopSync(); sysproxy && sysproxy.restoreSync(); });
+app.on('before-quit', () => { quitting = true; tun && tun.stopSync(); xray && xray.stopSync(); sysproxy && sysproxy.restoreSync(); });
 app.on('window-all-closed', () => { /* остаёмся в трее */ });

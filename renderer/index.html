@@ -8,10 +8,11 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<canvas id="fx" aria-hidden="true"></canvas>
 <header>
   <div class="brand"><span class="dot"></span>PharmShop VPN</div>
   <div class="hdr-actions">
-    <button id="btn-settings" class="icon-btn" title="Настройки" aria-label="Настройки">⚙</button>
+    <button id="btn-settings" class="icon-btn" title="Настройки" aria-label="Настройки"></button>
   </div>
 </header>
 
@@ -20,11 +21,7 @@
   <section id="view-login" hidden>
     <h1>Вход</h1>
     <p class="muted">Войдите в личный кабинет VPN или вставьте ссылку подписки.</p>
-    <div class="tabs" role="tablist">
-      <button class="tab active" data-tab="tg">Telegram</button>
-      <button class="tab" data-tab="mail">Почта</button>
-      <button class="tab" data-tab="url">Ссылка</button>
-    </div>
+    <div id="login-tabs"></div>
 
     <div class="pane" id="pane-tg">
       <button id="tg-start" class="btn primary wide">Войти через Telegram</button>
@@ -65,29 +62,33 @@
       <div id="status-sub" class="muted"></div>
     </div>
 
+    <div id="modes"></div>
+    <p id="mode-hint" class="hint center"></p>
+    <div id="warn-tun" class="warn" hidden></div>
+
     <div id="main-err" class="err" hidden></div>
     <div id="warn-core" class="warn" hidden>Не найден xray.exe — подключение невозможно. Переустановите приложение.</div>
     <div id="warn-os" class="warn" hidden>Подключение работает только в Windows. Здесь доступен просмотр серверов.</div>
 
-    <div id="subcard" class="card" hidden>
-      <div class="row between"><b id="sub-name"></b><span id="sub-badge" class="badge"></span></div>
-      <div id="sub-line" class="muted"></div>
-      <div id="sub-bar" class="bar" hidden><i></i></div>
-      <div id="sub-traffic" class="muted small"></div>
+    <div id="subcard" class="card sub" hidden>
+      <div id="sub-ring"></div>
+      <div class="sub-info">
+        <div class="row between"><b id="sub-name"></b><span id="sub-badge" class="badge"></span></div>
+        <div id="sub-line" class="muted"></div>
+        <div id="sub-bar"></div>
+        <div id="sub-traffic" class="muted small"></div>
+      </div>
     </div>
 
     <div class="row between list-head">
-      <h2>Серверы <span id="cache-note" class="muted small"></span></h2>
+      <h2 class="vlabel-h">Серверы <span id="cache-note" class="muted small"></span></h2>
       <div>
         <button id="btn-ping" class="btn small">Пинг</button>
         <button id="btn-refresh" class="btn small">Обновить</button>
       </div>
     </div>
     <ul id="servers" class="servers"></ul>
-    <div id="empty" class="muted" hidden>
-      Серверов нет. Для работы нужна действующая подписка.
-      <button id="btn-cabinet-main" class="link">Открыть личный кабинет</button>
-    </div>
+    <div id="empty" hidden></div>
   </section>
 
   <!-- настройки -->
@@ -95,6 +96,9 @@
     <div class="row between"><h1>Настройки</h1><button id="btn-back" class="btn small">Назад</button></div>
     <div id="apply-note" class="warn" hidden>Изменения применятся при следующем подключении.</div>
 
+    <div class="sec-title">Оформление</div>
+    <div id="appearance"></div>
+    <div class="sec-title">Подключение</div>
     <label>DNS ядра (если подписка не задаёт свой)
       <select id="set-dns"></select>
     </label>
@@ -114,17 +118,18 @@
     <button id="btn-ports" class="btn">Сохранить порты</button>
     <div id="set-err" class="err" hidden></div>
     <hr>
-    <div class="row">
-      <button id="btn-logs" class="btn">Журнал</button>
-      <button id="btn-cabinet-set" class="btn">Личный кабинет</button>
-      <button id="btn-logout" class="btn danger">Выйти</button>
-    </div>
+    <div id="set-tiles"></div>
     <pre id="logbox" hidden></pre>
     <div id="logbtns" class="row" hidden><button id="btn-copylog" class="btn small">Скопировать журнал</button></div>
     <p id="ver" class="muted small"></p>
   </section>
 </main>
-<div id="toast" hidden></div>
+<div id="toast-root"></div>
+<div id="sheet-root"></div>
+<script src="theme.js"></script>
+<script src="icons.js"></script>
+<script src="fx.js"></script>
+<script src="ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

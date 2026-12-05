@@ -99,11 +99,35 @@ function applyFragment(cfg) {
 }
 
 /**
+ * В режиме TUN имя сервера нельзя резолвить уже внутри туннеля (петля), поэтому адрес заменяется на заранее
+ * найденный IP. Чтобы не сломать TLS и Host, прежнее имя переносится в serverName и заголовки.
+ */
+function pinAddresses(cfg, pins) {
+  for (const o of cfg.outbounds || []) {
+    if (NON_PROXY.includes(o.protocol) || !o.settings) continue;
+    const list = o.settings.vnext || o.settings.servers || [o.settings];
+    for (const e of list) {
+      if (!e || !e.address || !pins[e.address] || pins[e.address] === e.address) continue;
+      const host = e.address;
+      e.address = pins[host];
+      const st = o.streamSettings;
+      if (!st) continue;
+      if (st.security === 'tls') { st.tlsSettings = st.tlsSettings || {}; if (!st.tlsSettings.serverName) st.tlsSettings.serverName = host; }
+      if (st.security === 'reality' && st.realitySettings && !st.realitySettings.serverName) st.realitySettings.serverName = host;
+      if (st.wsSettings) { st.wsSettings.headers = st.wsSettings.headers || {}; if (!st.wsSettings.headers.Host) st.wsSettings.headers.Host = host; }
+      for (const k of ['httpupgradeSettings', 'xhttpSettings']) if (st[k] && !st[k].host) st[k].host = host;
+    }
+  }
+}
+
+/**
  * opts: { dns:0..3, ipv6:bool, fragment:bool, bypassRu:bool, geoAvailable:bool, socksPort, httpPort }
- * bypassRu работает только если рядом с xray.exe лежат geoip.dat (geoAvailable).
+ * bypassRu работает только если рядом с xray.exe лежит geoip.dat (geoAvailable) и не в режиме TUN:
+ * прямое исходящее ядра попало бы обратно в туннель.
+ * tun: true — режим TUN; pins: { 'host.name': '1.2.3.4' } — подмена адресов серверов на IP.
  */
 function buildConfig(server, opts) {
-  const o = Object.assign({ dns: 0, ipv6: false, fragment: false, bypassRu: false, geoAvailable: false, socksPort: 10808, httpPort: 10809 }, opts);
+  const o = Object.assign({ dns: 0, ipv6: false, fragment: false, bypassRu: false, geoAvailable: false, socksPort: 10808, httpPort: 10809, tun: false, pins: {} }, opts);
   const dnsServers = (DNS_PRESETS[o.dns] || DNS_PRESETS[0]).servers;
   let cfg;
   if (server.full) {
@@ -121,6 +145,7 @@ function buildConfig(server, opts) {
   }
   stripGeo(cfg, dnsServers);
   if (!cfg.dns) cfg.dns = { servers: dnsServers.slice(), queryStrategy: o.ipv6 ? 'UseIP' : 'UseIPv4' };
+  if (o.tun) pinAddresses(cfg, o.pins);
   if (o.fragment) applyFragment(cfg);
 
   // правила приложения ставим перед правилами подписки
@@ -132,7 +157,7 @@ function buildConfig(server, opts) {
     ensureOutbound(cfg.outbounds, 'pharm-block', 'blackhole');
     add.push({ type: 'field', ip: ['2000::/3'], outboundTag: 'pharm-block' });
   }
-  if (o.bypassRu && o.geoAvailable && proxy) {
+  if (o.bypassRu && o.geoAvailable && !o.tun && proxy) {
     ensureOutbound(cfg.outbounds, 'pharm-direct', 'freedom');
     add.push({ type: 'field', domain: ['regexp:\\.ru$', 'regexp:\\.su$', 'regexp:\\.xn--p1ai$'], outboundTag: 'pharm-direct' });
     add.push({ type: 'field', ip: ['geoip:ru'], outboundTag: 'pharm-direct' });

@@ -4,7 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const DEFAULTS = {
-  dns: 0, fragment: false, ipv6: false, bypassRu: false,
+  mode: 'system', dns: 0, fragment: false, ipv6: false, bypassRu: false,
   socksPort: 10808, httpPort: 10809,
   autostart: false, startHidden: false, autoConnect: false, closeToTray: true,
   server: '', subUrl: '', subRaw: '', subAt: 0, hwid: '', refreshEnc: ''

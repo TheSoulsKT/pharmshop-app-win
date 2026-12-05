@@ -6,6 +6,9 @@ let st = null;
 let screen = 'auto';          // auto | settings
 let tgTimer = null;
 let logsOpen = false;
+let subKey = '';
+const MODES = ['system', 'tun', 'proxy'];
+let modeTabs = null, loginTabs = null;
 
 async function call(fn, ...args) {
   const r = await fn(...args);
@@ -15,8 +18,7 @@ async function call(fn, ...args) {
 
 function show(id, on) { $(id).hidden = !on; }
 function setErr(id, msg) { const e = $(id); e.textContent = msg || ''; e.hidden = !msg; }
-let toastT = 0;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2500); }
+const toast = msg => UI.toast(msg);
 
 function fmtBytes(b) {
   if (b == null) return '';
@@ -49,14 +51,29 @@ function render() {
   if (!needLogin) { renderMain(); if (screen === 'settings') renderSettings(); }
 }
 
+const MODE_LABEL = { system: 'системный прокси', tun: 'TUN', proxy: 'только прокси' };
+
+function modeHint() {
+  if (st.mode === 'system') return 'Браузеры и большинство программ. Права администратора не нужны.';
+  if (st.mode === 'tun') return 'Весь трафик компьютера, включая игры и программы без поддержки прокси. Нужны права администратора.';
+  return `Системные настройки не меняются. В нужной программе укажите SOCKS5 127.0.0.1:${st.settings.socksPort} или HTTP 127.0.0.1:${st.settings.httpPort}.`;
+}
+
 function renderMain() {
   const btn = $('connect');
   const s = st.status;
   btn.className = 'power' + (s === 'connected' ? ' connected' : s === 'connecting' ? ' connecting' : s === 'error' ? ' error' : '');
-  btn.disabled = st.busy || (s !== 'connected' && (!st.servers.length || !st.xrayAvailable || !st.windows));
+  btn.disabled = st.busy || (s !== 'connected' && (!st.servers.length || !st.xrayAvailable || !st.windows || (st.mode === 'tun' && !st.tunAvailable)));
   btn.setAttribute('aria-label', s === 'connected' ? 'Отключить' : 'Подключить');
   $('status').textContent = { disconnected: 'Отключено', connecting: 'Подключение…', connected: 'Подключено', error: 'Ошибка' }[s];
-  $('status-sub').textContent = s === 'connected' ? st.activeServer : (s === 'disconnected' && st.servers.length ? `Сервер: ${st.selected}` : '');
+  $('status-sub').textContent = s === 'connected' ? `${st.activeServer} · ${MODE_LABEL[st.activeMode] || ''}` : (s === 'disconnected' && st.servers.length ? `Сервер: ${st.selected}` : '');
+  modeTabs.select(MODES.indexOf(st.mode), true);
+  $('modes').classList.toggle('locked', st.busy || s === 'connected');
+  $('mode-hint').textContent = modeHint();
+  const wt = $('warn-tun');
+  if (st.mode === 'tun' && st.windows && !st.tunAvailable) { wt.textContent = 'В этой сборке нет tun2socks.exe и wintun.dll — режим TUN недоступен. Переустановите приложение или выберите другой режим.'; wt.hidden = false; }
+  else if (st.mode === 'tun' && st.windows && !st.isAdmin && s !== 'connected') { wt.textContent = 'При подключении Windows запросит права администратора, приложение перезапустится и подключится само.'; wt.hidden = false; }
+  else wt.hidden = true;
   setErr('main-err', s === 'error' ? st.error : '');
   show('warn-core', !st.xrayAvailable);
   show('warn-os', !st.windows);
@@ -71,11 +88,21 @@ function renderMain() {
     b.className = 'badge ' + (si.active && !si.frozen ? 'ok' : 'bad');
     let line = '';
     if (si.lifetime) line = 'Бессрочная';
-    else if (si.endDate) line = `Действует до ${fmtDate(si.endDate)}` + (si.daysLeft != null ? ` · ${si.daysLeft} ${daysWord(si.daysLeft)}` : '');
+    else if (si.endDate) line = `Действует до ${fmtDate(si.endDate)}`;
     $('sub-line').textContent = line;
     const hasLimit = si.limit && si.limit > 0 && si.used != null;
-    show('sub-bar', !!hasLimit);
-    if (hasLimit) $('sub-bar').firstElementChild.style.width = Math.min(100, si.used / si.limit * 100) + '%';
+    const key = [si.daysLeft, si.lifetime, si.used, si.limit, si.frozen, Theme.c.accent].join('|');
+    if (key !== subKey) {               // пересобираем только при изменении, чтобы не перезапускать анимацию
+      subKey = key;
+      const ring = $('sub-ring'); ring.textContent = '';
+      const C = Theme.c;
+      if (!si.lifetime && si.daysLeft != null) {
+        const total = [31, 93, 186, 366].find(t => t >= si.daysLeft) || si.daysLeft;
+        ring.appendChild(UI.daysRing(si.frozen ? C.cyan : si.daysLeft > 7 ? C.accent : si.daysLeft > 3 ? C.amber : C.red, si.daysLeft, total, daysWord(si.daysLeft)));
+      } else ring.appendChild(Ic.icon(si.frozen ? 'SNOW' : 'STAR', 34, C.accent));
+      const bar = $('sub-bar'); bar.textContent = '';
+      if (hasLimit) { const f = si.used / si.limit; bar.appendChild(UI.gradBar(f > 0.9 ? C.red : C.accent, f > 0.9 ? C.amber : C.accent2 || C.accent, f)); }
+    }
     $('sub-traffic').textContent = si.used != null ? (hasLimit ? `${fmtBytes(si.used)} из ${fmtBytes(si.limit)}` : `Израсходовано ${fmtBytes(si.used)}`) : '';
   }
 
@@ -86,12 +113,13 @@ function renderMain() {
     const li = document.createElement('li');
     if (sv.name === st.selected) li.className = 'sel';
     const r = document.createElement('span'); r.className = 'radio';
-    const n = document.createElement('span'); n.className = 'name'; n.textContent = sv.name; n.title = sv.name;
+    const [fl, title] = UI.splitName(sv.name);
+    const n = document.createElement('span'); n.className = 'name'; n.textContent = title; n.title = sv.name;
     const ms = document.createElement('span'); ms.className = 'ms';
     if (sv.ping == null) ms.textContent = '';
     else if (sv.ping < 0) { ms.textContent = 'нет ответа'; ms.classList.add('bad'); }
     else { ms.textContent = `${sv.ping} мс`; ms.classList.add(sv.ping < 120 ? 'good' : sv.ping < 300 ? 'mid' : 'bad'); }
-    li.append(r, n, ms);
+    li.append(r, UI.flag(fl, 18), n, ms);
     li.addEventListener('click', () => pick(sv.name));
     ul.appendChild(li);
   }
@@ -105,7 +133,7 @@ function renderSettings() {
   sel.value = String(c.dns);
   $('set-fragment').checked = c.fragment; $('set-ipv6').checked = c.ipv6; $('set-ru').checked = c.bypassRu;
   $('set-ru').disabled = !st.geoAvailable;
-  $('ru-hint').textContent = st.geoAvailable ? 'Домены .ru/.su/.рф и IP России идут мимо VPN' : 'Недоступно: рядом с ядром нет geoip.dat';
+  $('ru-hint').textContent = !st.geoAvailable ? 'Недоступно: рядом с ядром нет geoip.dat' : st.mode === 'tun' ? 'В режиме TUN не работает (напрямую уйдёт обратно в туннель)' : 'Домены .ru/.su/.рф и IP России идут мимо VPN';
   $('set-auto').checked = c.autostart; $('set-hidden').checked = c.startHidden;
   $('set-autoconn').checked = c.autoConnect; $('set-tray').checked = c.closeToTray;
   if (document.activeElement !== $('set-socks')) $('set-socks').value = c.socksPort;
@@ -157,7 +185,6 @@ async function startTg() {
 }
 
 function setTab(name) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   for (const p of ['tg', 'mail', 'url']) show('pane-' + p, p === name);
   setErr('login-err', '');
 }
@@ -170,14 +197,13 @@ function bind() {
   $('connect').addEventListener('click', toggleConnect);
   $('btn-settings').addEventListener('click', () => { screen = screen === 'settings' ? 'auto' : 'settings'; render(); });
   $('btn-back').addEventListener('click', () => { screen = 'auto'; render(); });
-  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => setTab(t.dataset.tab)));
 
   $('tg-start').addEventListener('click', startTg);
   $('tg-cancel').addEventListener('click', stopTg);
   $('tg-reopen').addEventListener('click', () => call(window.vpn.tgReopen).catch(e => toast(e.message)));
   $('pane-mail').addEventListener('submit', e => { e.preventDefault(); loginWith(() => call(window.vpn.loginEmail, $('in-email').value, $('in-pass').value).then(() => { $('in-pass').value = ''; }), $('mail-go'), 'login-err'); });
   $('pane-url').addEventListener('submit', e => { e.preventDefault(); loginWith(() => call(window.vpn.manualUrl, $('in-url').value).then(() => { $('in-url').value = ''; }), $('url-go'), 'login-err'); });
-  for (const id of ['btn-cabinet-login', 'btn-cabinet-main', 'btn-cabinet-set']) $(id).addEventListener('click', () => call(window.vpn.openCabinet).catch(e => toast(e.message)));
+  for (const id of ['btn-cabinet-login']) $(id).addEventListener('click', () => call(window.vpn.openCabinet).catch(e => toast(e.message)));
 
   $('btn-ping').addEventListener('click', () => call(window.vpn.pingAll).catch(e => toast(e.message)));
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
@@ -187,15 +213,19 @@ function bind() {
   for (const [id, key] of Object.entries(bool)) $(id).addEventListener('change', e => saveSetting({ [key]: e.target.checked }));
   $('btn-ports').addEventListener('click', () => saveSetting({ socksPort: parseInt($('set-socks').value, 10), httpPort: parseInt($('set-http').value, 10) }).then(() => toast('Порты сохранены')));
 
-  $('btn-logout').addEventListener('click', async () => {
-    if (!confirm('Выйти из аккаунта и удалить сохранённую подписку?')) return;
-    try { await call(window.vpn.logout); screen = 'auto'; } catch (e) { toast(e.message); }
-  });
-  $('btn-logs').addEventListener('click', async () => {
-    logsOpen = !logsOpen;
-    show('logbox', logsOpen); show('logbtns', logsOpen);
-    if (logsOpen) { const l = await call(window.vpn.logs); $('logbox').textContent = l.join('\n'); $('logbox').scrollTop = 1e9; }
-  });
+  const openCabinet = () => call(window.vpn.openCabinet).catch(e => toast(e.message));
+  $('empty').appendChild(UI.emptyCard('Серверов нет', 'Для работы нужна действующая подписка.', 'Открыть личный кабинет', openCabinet));
+  $('set-tiles').appendChild(UI.grid([
+    UI.tile('CLOCK', 'Журнал', Theme.c.cyan, async () => {
+      logsOpen = !logsOpen;
+      show('logbox', logsOpen); show('logbtns', logsOpen);
+      if (logsOpen) { const l = await call(window.vpn.logs); $('logbox').textContent = l.join('\n'); $('logbox').scrollTop = 1e9; }
+    }),
+    UI.tile('USERS', 'Кабинет', Theme.c.violet, openCabinet),
+    UI.tile('LOGOUT', 'Выйти', Theme.c.red, () => UI.confirmSheet('Выйти из аккаунта?', 'Сохранённая подписка будет удалена.', 'Выйти', async () => {
+      try { await call(window.vpn.logout); screen = 'auto'; } catch (e) { toast(e.message); }
+    }, { danger: true }))
+  ]));
   $('btn-copylog').addEventListener('click', () => call(window.vpn.copyLogs).then(() => toast('Журнал скопирован')));
 
   window.vpn.onState(s => { st = s; render(); });
@@ -207,7 +237,44 @@ function bind() {
   });
 }
 
+// ---------- оформление ----------
+function buildAppearance() {
+  const { h } = UI, box = $('appearance'), pr = Theme.prefs();
+  const set = patch => { Theme.set(patch); buildAppearance(); };
+  const seg = (labels, vals, key) => UI.segmented(labels, Math.max(0, vals.indexOf(pr[key])), i => set({ [key]: vals[i] }));
+  box.textContent = '';
+  box.append(
+    seg(['Тёмная', 'Светлая', 'Как в системе'], [1, 2, 0], 'theme'),
+    h('div', { class: 'skins' }, Theme.SKINS.map(k => h('button', { type: 'button', class: 'chip' + (pr.skin === k.id ? ' primary' : ''), onclick: () => set({ skin: k.id }) }, h('span', { class: 'em', text: k.emoji }), k.title))),
+    h('div', { class: 'sec-title', text: 'Акцентный цвет' }),
+    h('div', { class: 'swatches' },
+      h('button', { type: 'button', class: 'sw auto' + (!pr.accent ? ' on' : ''), title: 'Как в теме', onclick: () => set({ accent: 0 }) }),
+      Theme.ACCENTS.map(a => h('button', { type: 'button', class: 'sw' + (pr.accent === a.id ? ' on' : ''), title: a.title, vars: { '--c': a.dark }, onclick: () => set({ accent: a.id }) }))),
+    h('div', { class: 'sec-title', text: 'Размер текста и скругление' }),
+    seg(['Мелкий', 'Обычный', 'Крупный'], [0, 1, 2], 'textSize'),
+    seg(['Острые', 'Обычные', 'Круглые'], [0, 1, 2], 'corner'),
+    UI.switchRow('Анимации', null, pr.anim, v => set({ anim: v })),
+    UI.switchRow('Анимированный фон', 'Снег, листья, звёзды и т. д. по теме', pr.fx, v => set({ fx: v })),
+    h('div', { class: 'sr-sub', text: 'Плотность фона' }), seg(['Редкий', 'Обычный', 'Густой'], [0, 1, 2], 'fxDensity'));
+}
+
 (async function init() {
+  $('btn-settings').appendChild(Ic.icon('GEAR', 20));
+  Fx.init($('fx'));
+  buildAppearance();
+  loginTabs = UI.tabs(['Telegram', 'Почта', 'Ссылка'], ['SEND' in Ic.names ? 'SEND' : 'BOLT', 'WALLET', 'LINK'], 0, i => setTab(['tg', 'mail', 'url'][i]));
+  $('login-tabs').appendChild(loginTabs.root);
+  modeTabs = UI.tabs(['Системный', 'TUN', 'Прокси'], ['PHONE', 'BOLT', 'LINK'], 0, async i => {
+    try { await call(window.vpn.setSettings, { mode: MODES[i] }); } catch (e) { toast(e.message); }
+  });
+  $('modes').appendChild(modeTabs.root);
   bind();
+  document.addEventListener('pointerdown', e => {      // волна от касания, как в Android
+    const el = e.target.closest && e.target.closest('.rip');
+    if (!el || el.disabled || !Theme.animOn()) return;
+    const r = el.getBoundingClientRect(), d = Math.max(r.width, r.height) * 2;
+    const w = UI.h('i', { class: 'ripple', style: { width: d + 'px', height: d + 'px', left: e.clientX - r.left - d / 2 + 'px', top: e.clientY - r.top - d / 2 + 'px' } });
+    el.appendChild(w); setTimeout(() => w.remove(), 600);
+  });
   try { st = await call(window.vpn.state); render(); } catch (e) { toast(e.message); }
 })();
