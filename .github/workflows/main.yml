@@ -38,6 +38,10 @@ jobs:
       - name: Платформа Windows
         run: flutter create --platforms=windows --project-name pharmshop_vpn --org ru.pharmshop .
 
+      - name: Убрать тест-заглушку flutter create
+        shell: bash
+        run: rm -rf test
+
       - name: Значок приложения
         shell: bash
         run: cp assets/icon.ico windows/runner/resources/app_icon.ico

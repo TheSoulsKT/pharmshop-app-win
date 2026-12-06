@@ -286,7 +286,7 @@ String buildConfig(Srv server, CfgOpts o) {
   if (o.mux) _applyMux(cfg);
 
   // правила приложения ставим перед правилами подписки
-  final obs = (cfg['outbounds'] is List) ? cfg['outbounds'] as List : (cfg['outbounds'] = <dynamic>[]) as List;
+  final obs = (cfg['outbounds'] is List) ? cfg['outbounds'] as List : (cfg['outbounds'] = <dynamic>[]);
   final routing = (cfg['routing'] is Map) ? cfg['routing'] as Map : (cfg['routing'] = <String, dynamic>{}) as Map;
   final add = <Map<String, dynamic>>[];
   final proxy = _proxyTag(cfg);

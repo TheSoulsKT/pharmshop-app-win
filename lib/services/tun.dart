@@ -48,7 +48,7 @@ String _psRouteScript() => _psRoute.replaceAll(r'$kTunName', kTunName);
 String _psAdapterScript() => _psAdapter.replaceAll(r'$kTunName', kTunName);
 
 /// Есть ли права администратора (fltmc выполняется только в таком случае).
-Future<bool> isAdmin() async {
+Future<bool> isProcessAdmin() async {
   if (!Platform.isWindows) return false;
   try {
     await _defaultRun('fltmc.exe', const []);

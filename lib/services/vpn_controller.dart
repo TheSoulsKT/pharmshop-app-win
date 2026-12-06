@@ -12,7 +12,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:pharmshop_vpn/services/config.dart';
 import 'package:pharmshop_vpn/services/fetchcore.dart';
-import 'package:pharmshop_vpn/services/http_util.dart';
 import 'package:pharmshop_vpn/services/models.dart';
 import 'package:pharmshop_vpn/services/ping.dart';
 import 'package:pharmshop_vpn/services/shop.dart' as shop;
@@ -199,7 +198,7 @@ class VpnController extends ChangeNotifier {
   // ---------- запуск ----------
 
   Future<void> init({bool connectArg = false}) async {
-    unawaited(isAdmin().then((v) {
+    unawaited(isProcessAdmin().then((v) {
       _isAdmin = v;
       _push();
     }));
@@ -1073,7 +1072,7 @@ class VpnController extends ChangeNotifier {
   Future<void> _connect(bool manual) async {
     if (_busy || _status == VpnStatus.connected) return;
     final mode = this.mode;
-    if (mode == VpnMode.tun && Platform.isWindows && !(await isAdmin())) return _elevate();
+    if (mode == VpnMode.tun && Platform.isWindows && !(await isProcessAdmin())) return _elevate();
     _busy = true;
     _error = '';
     _status = VpnStatus.connecting;
