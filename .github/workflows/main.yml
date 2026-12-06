@@ -50,7 +50,21 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter build windows --release
 
-      - name: Установщик (Inno Setup)
+      - name: Установщик — окно в стиле приложения (Flutter)
+        shell: pwsh
+        run: |
+          $rel = Join-Path $PWD 'build\windows\x64\runner\Release'
+          Compress-Archive -Path "$rel\*" -DestinationPath installer_app\assets\payload.zip -CompressionLevel Optimal
+          Push-Location installer_app
+          flutter create --platforms=windows --project-name pharmshop_setup --org ru.pharmshop .
+          Remove-Item -Recurse -Force test -ErrorAction SilentlyContinue
+          Copy-Item ..\assets\icon.ico windows\runner\resources\app_icon.ico -Force
+          flutter pub get
+          flutter build windows --release --dart-define=APP_VERSION=${{ steps.ver.outputs.v }}
+          Pop-Location
+          Compress-Archive -Path "installer_app\build\windows\x64\runner\Release\*" -DestinationPath installer\ui.zip -CompressionLevel Optimal
+
+      - name: Установщик (одним файлом, Inno Setup)
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
