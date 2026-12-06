@@ -179,5 +179,18 @@ const { VpnApi, AuthException } = require('../src/core/api');
     ]);
   }
 
+  // данные чужой подписки из заголовков ответа (subscription-userinfo, profile-title)
+  {
+    const sub = require('../src/core/sub');
+    const now = Date.parse('2026-12-06T00:00:00Z');
+    const m = sub.parseMeta({ 'subscription-userinfo': 'upload=100; download=900; total=10000; expire=1798675200', 'profile-title': 'base64:VGVzdCDQn9GA0L7QstCw0LnQtNC10YA=' }, now);
+    assert.deepStrictEqual([m.name, m.used, m.limit, m.daysLeft, m.endDate.slice(0, 10)], ['Test Провайдер', 1000, 10000, 25, '2026-12-31']);
+    const u = sub.parseMeta({ 'subscription-userinfo': 'upload=0; download=5; total=0; expire=0' }, now);
+    assert.deepStrictEqual([u.used, u.limit, u.expire, u.daysLeft], [5, null, null, null]);   // total=0 и expire=0: без лимита и срока
+    assert.strictEqual(sub.parseMeta({}, now), null);
+    assert.strictEqual(sub.parseMeta({ 'subscription-userinfo': 'мусор' }, now), null);
+    assert.strictEqual(sub.parseMeta({ 'subscription-userinfo': 'expire=1', 'profile-title': 'x' }, now).daysLeft, 0);
+  }
+
   console.log('shop.test: ok');
 })().catch(e => { console.error(e); process.exit(1); });

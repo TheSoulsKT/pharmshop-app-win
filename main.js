@@ -50,7 +50,7 @@ function publicState() {
   return {
     status: S.status, error: S.error, busy: S.busy, loading: S.loading, fromCache: S.fromCache,
     servers: S.servers, selected: store.get('server'), activeServer: S.activeServer,
-    loggedIn: api.loggedIn(), hasSub: !!store.get('subUrl'), subInfo: S.subInfo, subs: subsView(), payPending: !!store.get('vpnPay'),
+    loggedIn: api.loggedIn(), hasSub: !!(store.get('subUrl') || store.get('customSub')), custom: !!store.get('customSub'), subInfo: S.subInfo, subs: subsView(), payPending: !!store.get('vpnPay'),
     mode: store.get('mode'), activeMode: S.activeMode, isAdmin: S.isAdmin, tunAvailable: tun.available(),
     settings: {
       dns: store.get('dns'), fragment: store.get('fragment'), ipv6: store.get('ipv6'), bypassRu: store.get('bypassRu'),
@@ -123,7 +123,7 @@ function infoOf(s) {
 
 let subsAll = [];            // все подписки кабинета (с ссылками, наружу не уходят)
 const subsView = () => subsAll.map((x, i) => Object.assign({
-  id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl'), renewable: shop.ID_RE.test(VpnApi.subId(x)),
+  id: i, selectable: !!x.subscription_url, current: !store.get('customSub') && !!x.subscription_url && x.subscription_url === store.get('subUrl'), renewable: shop.ID_RE.test(VpnApi.subId(x)),
   manageable: shop.ID_RE.test(VpnApi.subId(x)), hasLink: /^https:\/\//.test(String(x.subscription_url || '')), linkHost: linkHost(x.subscription_url),
   devices: Number.isFinite(x.devices) ? x.devices : 0, totalDays: Number.isFinite(x.days) ? x.days : 0, trial: !!x.is_trial,
   rotateAt: shop.rotateWait(x.link_rotation_available_at)
@@ -143,23 +143,44 @@ function kindOf(x) {
 }
 const srvView = (x, ping) => ({ name: x.name, ping, kind: kindOf(x) });
 
+/** Срок и трафик из заголовков чужой подписки в том же виде, что и у нашей (infoOf). null — панель ничего не прислала. */
+function metaInfo(m) {
+  if (!m || (m.used == null && m.limit == null && !m.endDate)) return null;
+  return {
+    name: m.name || 'Своя подписка', endDate: m.endDate, daysLeft: m.daysLeft,
+    active: m.daysLeft == null || m.daysLeft > 0, frozen: false, lifetime: false, used: m.used, limit: m.limit
+  };
+}
+
+const isHttpUrl = t => /^https?:\/\/\S+$/i.test(String(t || '').trim());
+
+function applyList(list, fromCache) {
+  S.list = list; S.fromCache = fromCache;
+  const old = new Map(S.servers.map(x => [x.name, x.ping]));
+  S.servers = list.map(x => srvView(x, old.has(x.name) ? old.get(x.name) : null));
+  if (!list.some(x => x.name === store.get('server'))) store.set({ server: list[0].name });
+  log('sub', `серверов: ${list.length}${fromCache ? ' (из сохранённой копии)' : ''}`);
+}
+
 async function loadServers() {
-  const url = store.get('subUrl');
+  const custom = String(store.get('customSub') || '').trim();
+  if (custom && !isHttpUrl(custom)) {   // своя подписка из ссылок или конфига: сети не нужно
+    S.subInfo = null; applyList(sub.parse(custom), false); push(); return;
+  }
+  const url = custom || store.get('subUrl');
   if (!url) { S.list = []; S.servers = []; S.subInfo = null; push(); return; }
   S.loading = true; push();
   try {
-    const { list, fromCache } = await api.loadServers(url);
-    S.list = list; S.fromCache = fromCache;
-    const old = new Map(S.servers.map(x => [x.name, x.ping]));
-    S.servers = list.map(x => srvView(x, old.has(x.name) ? old.get(x.name) : null));
-    if (!list.some(x => x.name === store.get('server'))) store.set({ server: list[0].name });
-    log('sub', `серверов: ${list.length}${fromCache ? ' (из сохранённой копии)' : ''}`);
+    const { list, fromCache, meta } = await api.loadServers(url);
+    applyList(list, fromCache);
+    if ((custom || !api.loggedIn()) && !fromCache) S.subInfo = metaInfo(meta);   // чужая подписка: срок и трафик из заголовков ответа
   } finally { S.loading = false; push(); }
 }
 
 async function syncAccount() {
   const subs = await api.subscriptions();
   subsAll = subs.filter(x => x && typeof x === 'object');
+  if (store.get('customSub')) { push(); await loadServers(); return; }   // выбрана своя подписка: аккаунт её не подменяет
   // выбранную пользователем подписку не трогаем, пока она есть в кабинете
   const cur = store.get('subUrl');
   const s = subsAll.find(x => x.subscription_url && x.subscription_url === cur) || pickSubscription(subsAll);
@@ -313,7 +334,7 @@ async function stopAll() {
   await sysproxy.restore();
 }
 
-async function connect() {
+async function connect(manual) {
   if (S.busy || S.status === 'connected') return;
   const mode = MODES.includes(store.get('mode')) ? store.get('mode') : 'system';
   if (mode === 'tun' && process.platform === 'win32' && !(await isAdmin())) return elevate();
@@ -323,7 +344,7 @@ async function connect() {
     if (!S.list.length) await loadServers();
     if (!S.list.length) throw new Error('Нет серверов: добавьте подписку');
     let server = S.list.find(x => x.name === store.get('server')) || S.list[0];
-    if (store.get('autoBest') && S.list.length > 1) {      // «сразу лучший сервер»: берём с минимальным пингом
+    if (store.get('autoBest') && S.list.length > 1 && !manual) {   // при ручной смене сервера берём именно выбранный      // «сразу лучший сервер»: берём с минимальным пингом
       if (!S.servers.some(x => x.ping > 0)) { try { await pingAll(); } catch (e) { /* без пинга остаётся выбранный */ } }
       const best = S.servers.filter(x => x.ping > 0).sort((a, b) => a.ping - b.ping)[0];
       const bs = best && S.list.find(x => x.name === best.name);
@@ -408,13 +429,13 @@ function setupIpc() {
     const u = String(url || '').trim();
     let p; try { p = new URL(u); } catch (e) { throw new Error('Это не похоже на ссылку'); }
     if (p.protocol !== 'https:' && p.protocol !== 'http:') throw new Error('Ссылка должна начинаться с https://');
-    store.set({ subUrl: u, subRaw: '', subAt: 0, server: '' });
+    store.set({ subUrl: u, subRaw: '', subAt: 0, server: '', customSub: '' });
     S.subInfo = null; subsAll = [];
     try { await loadServers(); } catch (e) { store.set({ subUrl: '' }); S.list = []; S.servers = []; push(); throw e; }
   });
   handle('auth:logout', async () => {
     await disconnect(true);
-    api.logout(); catalogCache = null; S.list = []; S.servers = []; S.subInfo = null; subsAll = []; S.status = 'disconnected'; S.error = '';
+    api.logout(); store.set({ customSub: '' }); catalogCache = null; S.list = []; S.servers = []; S.subInfo = null; subsAll = []; S.status = 'disconnected'; S.error = '';
     push();
   });
 
@@ -422,14 +443,39 @@ function setupIpc() {
     const x = Number.isInteger(id) ? subsAll[id] : null;
     if (!x || !x.subscription_url) throw new Error('У этой подписки нет ссылки: её нельзя выбрать');
     if (S.busy || S.status === 'connected') throw new Error('Чтобы сменить подписку, сначала отключите VPN');
-    store.set({ subUrl: x.subscription_url, subRaw: '', subAt: 0, server: '' });
+    store.set({ subUrl: x.subscription_url, subRaw: '', subAt: 0, server: '', customSub: '' });
     S.subInfo = infoOf(x); push();
     await loadServers();
+  });
+  handle('sub:custom', async text => {
+    const t = typeof text === 'string' ? text.trim() : '';
+    if (!t) throw new Error('Вставьте ссылку подписки или код сервера');
+    if (t.length > 200000) throw new Error('Слишком длинный текст');
+    if (S.busy || S.status === 'connected') throw new Error('Чтобы сменить подписку, сначала отключите VPN');
+    const prev = store.get('customSub');
+    // сначала проверяем, что из этого получаются серверы, и только потом сохраняем
+    if (isHttpUrl(t)) { if (t.includes('\n')) throw new Error('Ссылка должна быть одна'); await api.downloadSub(t).then(sub.parse); }
+    else sub.parse(t);
+    store.set({ customSub: t, subRaw: '', subAt: 0, server: '' });
+    try { await loadServers(); } catch (e) { store.set({ customSub: prev }); throw e; }
+    log('sub', 'добавлена своя подписка');
+  });
+  handle('sub:customOff', async () => {
+    if (S.busy || S.status === 'connected') throw new Error('Сначала отключите VPN');
+    store.set({ customSub: '', server: '' });
+    S.list = []; S.servers = []; S.subInfo = null;
+    if (api.loggedIn()) await syncAccount(); else await loadServers();
+    push();
   });
   handle('sub:refresh', async () => { if (api.loggedIn()) await syncAccount(); else await loadServers(); });
   handle('servers:select', name => {
     if (!S.list.some(x => x.name === name)) throw new Error('Такого сервера нет');
     store.set({ server: name }); push();
+    // VPN уже включён: переключаемся на выбранный сервер, иначе туннель так и останется на прежнем
+    if (S.status === 'connected' && !S.busy && S.activeServer !== name) {
+      log('vpn', `смена сервера: ${S.activeServer} → ${name}`);
+      (async () => { await disconnect(true); await connect(true); })().catch(e => log('vpn', 'смена сервера: ' + e.message));
+    }
   });
   handle('servers:ping', () => { pingAll().catch(() => {}); });
 
@@ -717,10 +763,10 @@ app.whenReady().then(async () => {
   if (!xray.available()) log('xray', 'xray.exe не найден в сборке — докачиваем');
   downloadCore().catch(() => {});
 
-  if (store.get('subUrl')) {
+  if (store.get('subUrl') || store.get('customSub')) {
     // сразу показываем сохранённый список, свежий подтягиваем в фоне
     try {
-      const cached = store.get('subRaw');
+      const cached = store.get('customSub') && !isHttpUrl(store.get('customSub')) ? store.get('customSub') : store.get('subRaw');
       if (cached) {
         S.list = sub.parse(cached); S.fromCache = true;
         S.servers = S.list.map(x => srvView(x, null));

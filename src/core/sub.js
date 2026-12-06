@@ -249,4 +249,32 @@ function allEndpoints(s) {
   return out;
 }
 
-module.exports = { parse, endpoint, allEndpoints, SubException, DeviceRejected, DeviceLimit };
+/**
+ * Данные подписки из заголовков ответа (так делают v2rayN, Hiddify и др.):
+ * subscription-userinfo: upload=…; download=…; total=…; expire=… (байты и unix-время в секундах), profile-title (можно в base64).
+ * Возвращает { name, used, limit, expire } (null — неизвестно) или null, если заголовков нет.
+ */
+function parseMeta(headers, now = Date.now()) {
+  const h = headers || {};
+  const get = k => { const v = h[k]; return Array.isArray(v) ? v[0] : v; };
+  const ui = String(get('subscription-userinfo') || '');
+  let name = String(get('profile-title') || '').trim();
+  if (/^base64:/i.test(name)) { try { name = Buffer.from(name.slice(7), 'base64').toString('utf8'); } catch (e) { name = ''; } }
+  else { try { name = decodeURIComponent(name); } catch (e) { /* оставляем как есть */ } }
+  name = name.replace(/[\u0000-\u001f]/g, '').slice(0, 80);
+  const m = {};
+  for (const part of ui.split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) { const v = Number(part.slice(i + 1).trim()); if (isFinite(v) && v >= 0) m[part.slice(0, i).trim().toLowerCase()] = v; }
+  }
+  const has = 'upload' in m || 'download' in m || 'total' in m || 'expire' in m;
+  if (!has && !name) return null;
+  const used = 'upload' in m || 'download' in m ? (m.upload || 0) + (m.download || 0) : null;
+  const limit = m.total > 0 ? m.total : null;     // total=0 — без лимита
+  const expire = m.expire > 0 ? m.expire : null;  // expire=0 — бессрочно или неизвестно
+  const out = { name, used, limit, expire, endDate: '', daysLeft: null };
+  if (expire) { out.endDate = new Date(expire * 1000).toISOString(); out.daysLeft = Math.max(0, Math.ceil((expire * 1000 - now) / 86400000)); }
+  return out;
+}
+
+module.exports = { parseMeta, parse, endpoint, allEndpoints, SubException, DeviceRejected, DeviceLimit };

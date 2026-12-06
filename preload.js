@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('vpn', {
   manualUrl: u => inv('auth:manual', u),
   logout: () => inv('auth:logout'),
   refresh: () => inv('sub:refresh'),
+  customSub: t => inv('sub:custom', t),
+  customOff: () => inv('sub:customOff'),
   useSub: id => inv('sub:use', id),
   select: n => inv('servers:select', n),
   pingAll: () => inv('servers:ping'),

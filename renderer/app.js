@@ -175,6 +175,7 @@ function renderMain() {
     li.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(sv.name); } });
     ul.appendChild(li);
   }
+  show('custom-note', !!st.custom);
   show('empty', !st.servers.length && !st.loading);
 }
 
@@ -870,6 +871,28 @@ function authSheet(start) {
   });
 }
 
+// ---------- своя подписка ----------
+function customSheet() {
+  const { h } = UI;
+  UI.sheet('Своя подписка', (box, close) => {
+    const ta = h('textarea', { class: 'direct-ta', rows: '5', spellcheck: 'false', placeholder: 'Ссылка подписки или код сервера:\nhttps://…\nvless://…  vmess://…  trojan://…  ss://…' });
+    const err = h('div', { class: 'err', hidden: true });
+    let working = false;
+    const go = async () => {
+      if (working) return;
+      err.hidden = true; working = true; add.disabled = true; add.textContent = 'Проверяем…';
+      try { await call(window.vpn.customSub, ta.value); close(); toast('Подписка добавлена'); }
+      catch (e) { err.textContent = e.message; err.hidden = false; }
+      working = false; add.disabled = false; add.textContent = 'Добавить';
+    };
+    const add = UI.gbtn('Добавить', true, go);
+    box.append(
+      h('div', { class: 'warn custom-warn', text: 'Лучше пользоваться нашей подпиской: она проверена с этим приложением, к ней работают заморозка, устройства, докупка трафика и продление. За чужие серверы мы не отвечаем и не можем гарантировать, что они будут работать.' }),
+      ta, err, UI.btnGrid([UI.gbtn('Отмена', false, close), add]),
+      h('p', { class: 'hint', text: 'Подойдёт ссылка подписки, список ссылок на серверы или готовый конфиг Xray (JSON).' }));
+  });
+}
+
 function bind() {
   $('connect').addEventListener('click', toggleConnect);
   $('btn-settings').addEventListener('click', () => { screen = screen === 'settings' ? 'auto' : 'settings'; render(); });
@@ -892,6 +915,8 @@ function bind() {
   for (const id of ['btn-cabinet-login']) $(id).addEventListener('click', () => call(window.vpn.openCabinet).catch(e => toast(e.message)));
 
   $('core-btn').addEventListener('click', () => call(window.vpn.coreDownload).catch(e => toast(e.message)));
+  $('btn-addsub').addEventListener('click', customSheet);
+  $('custom-off').addEventListener('click', () => call(window.vpn.customOff).then(() => toast('Возвращено к нашей подписке')).catch(e => toast(e.message)));
   $('btn-ping').addEventListener('click', () => call(window.vpn.pingAll).catch(e => toast(e.message)));
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
 
@@ -954,6 +979,7 @@ function buildAppearance() {
   $('vpnset-ic').appendChild(Ic.icon('SLIDERS', 18));
   $('plansmain-ic').appendChild(Ic.icon('CROWN', 18));
   $('connect-ic').appendChild(Ic.icon('POWER', 20));
+  $('btn-addsub').appendChild(Ic.icon('PLUS', 16));
   heroHold = Hero.holder(); $('hero-box').appendChild(heroHold);
   loginHold = Hero.holder(); $('login-hero').appendChild(loginHold);
   renderSeason();

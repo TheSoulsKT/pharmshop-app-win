@@ -274,3 +274,10 @@ html[data-anim="0"] body::before { animation: none !important; }
 .sp-s { min-height: 1.3em; }
 .sp-stage { text-align: center; min-height: 1.4em; margin: 0 0 10px; }
 .sheet .btn.wide { width: 100%; margin-bottom: 10px; }
+
+/* ===== Своя подписка ===== */
+.btn.icon-sm { padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; }
+.custom-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; margin: 10px 0 0; }
+.custom-note[hidden] { display: none; }
+.custom-warn { margin: 0 0 12px; }
+.sheet textarea.direct-ta { width: 100%; box-sizing: border-box; margin-bottom: 10px; }

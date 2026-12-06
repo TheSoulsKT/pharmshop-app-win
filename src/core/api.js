@@ -366,7 +366,10 @@ class VpnApi {
   }
 
   /** Скачивает подписку (до 5 редиректов). HWID уходит только на исходный хост. */
-  async downloadSub(url) {
+  async downloadSub(url) { return (await this.downloadSubFull(url)).text; }
+
+  /** То же, но с заголовками ответа (срок и трафик чужих подписок приходят в них). */
+  async downloadSubFull(url) {
     let u;
     try { u = new URL(url); } catch (e) { throw new sub.SubException('Некорректная ссылка подписки'); }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new sub.SubException('Ссылка подписки должна начинаться с https://');
@@ -387,7 +390,7 @@ class VpnApi {
           : r.code === 429 ? 'Слишком много запросов, попробуйте через минуту'
             : `Ошибка сервера подписки (HTTP ${r.code})`);
       }
-      return r.text;
+      return { text: r.text, headers: r.headers };
     }
     throw new sub.SubException('Слишком много перенаправлений');
   }
@@ -395,14 +398,14 @@ class VpnApi {
   /** Свежий список серверов; без сети — последняя сохранённая копия. */
   async loadServers(url) {
     try {
-      const raw = await this.downloadSub(url);
+      const { text: raw, headers } = await this.downloadSubFull(url);
       const list = sub.parse(raw);
       this.store.set({ subRaw: raw, subAt: Date.now() });
-      return { list, fromCache: false };
+      return { list, fromCache: false, meta: sub.parseMeta(headers) };
     } catch (e) {
       const net = e && (e.code === 'ENOTFOUND' || e.code === 'ECONNREFUSED' || e.code === 'ECONNRESET' || e.code === 'ETIMEDOUT' || /время ожидания/.test(e.message));
       const cached = this.store.get('subRaw');
-      if (net && cached) return { list: sub.parse(cached), fromCache: true };
+      if (net && cached) return { list: sub.parse(cached), fromCache: true, meta: null };
       throw e;
     }
   }
