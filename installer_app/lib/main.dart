@@ -180,8 +180,8 @@ class _SetupPageState extends State<SetupPage> {
   // ---------- левая панель ----------
 
   Widget _left() {
-    final heading = un ? 'Жаль, что вы\nуходите' : 'Всё для Telegram\nв одном приложении';
-    final sub = un ? 'Будем рады видеть вас снова.' : 'Звёзды, Premium, VPN, чат и питомец.';
+    final heading = un ? 'Жаль, что вы\nуходите' : 'Быстрый и безопасный\nVPN в один клик';
+    final sub = un ? 'Будем рады видеть вас снова.' : 'Обход блокировок, защита трафика и быстрые серверы.';
     final steps = un ? const ['Подтверждение', 'Удаление', 'Готово'] : const ['Приветствие', 'Установка', 'Готово'];
     return SizedBox(
       width: 250,

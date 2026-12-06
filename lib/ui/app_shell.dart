@@ -45,6 +45,7 @@ class _AppShellState extends State<AppShell> {
     final t = th(context);
     final needLogin = !c.hasSub && !c.loggedIn;
     if (needLogin && screen != Screen.main) screen = Screen.main;
+    if (c.guest && screen == Screen.plans) screen = Screen.main; // покупка, заморозка и продление — только из кабинета
     final glow = c.status == VpnStatus.connected ? t.green : (c.status == VpnStatus.error ? t.red : t.accent);
 
     Widget body;

@@ -1,4 +1,4 @@
-// Экран входа: Telegram, почта (с регистрацией и сбросом пароля) или своя ссылка подписки.
+// Экран входа: Telegram, почта (с регистрацией и сбросом пароля) или ключ подписки без регистрации.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -110,12 +110,12 @@ class _LoginScreenState extends State<LoginScreen> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: ListView(padding: const EdgeInsets.fromLTRB(22, 10, 22, 28), children: [
-          const HeroHolder(spec: HeroSpec(cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram или по почте. Ключ подписки появится здесь')),
+          const HeroHolder(spec: HeroSpec(cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram, по почте или просто по ключу подписки')),
           Glass(
             radius: 16,
             padding: const EdgeInsets.all(4),
             child: Row(children: [
-              for (final e in const [(0, 'Telegram'), (1, 'Почта'), (2, 'Ссылка')])
+              for (final e in const [(0, 'Telegram'), (1, 'Почта'), (2, 'Ключ')])
                 Expanded(
                   child: GestureDetector(
                     onTap: () {
@@ -140,6 +140,16 @@ class _LoginScreenState extends State<LoginScreen> {
           if (tab == 1) _mailPane(c),
           if (tab == 2) _urlPane(c, t),
           ErrBox(err),
+          if (tab != 2)
+            Center(
+              child: LinkBtn('Есть ключ подписки? Войти без регистрации', onTap: () {
+                _stopTg();
+                setState(() {
+                  tab = 2;
+                  err = '';
+                });
+              }),
+            ),
           const SizedBox(height: 8),
           Center(child: LinkBtn('Открыть личный кабинет на сайте', onTap: () => guard(context, c.openCabinet))),
         ]),
@@ -180,10 +190,16 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Widget _urlPane(VpnController c, AppTheme t) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(controller: url, onSubmitted: (_) => _run(() => c.manualUrl(url.text)), decoration: fieldDeco(context, 'https://…', label: 'Ссылка подписки')),
+      TextField(controller: url, minLines: 1, maxLines: 3, decoration: fieldDeco(context, 'https://… или vless://…', label: 'Ключ подписки')),
       const SizedBox(height: 12),
-      Btn('Добавить', primary: true, wide: true, busy: busy, onTap: () => _run(() => c.manualUrl(url.text))),
-      Padding(padding: const EdgeInsets.only(top: 8), child: Text('Ссылку можно скопировать в кабинете: раздел «Подписки».', style: TextStyle(color: t.mute, fontSize: 12.5))),
+      Btn('Продолжить без регистрации', primary: true, wide: true, busy: busy, onTap: () => _run(() => c.keyLogin(url.text))),
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          'Подойдёт ключ PharmShop или любой другой подписки. Без аккаунта нет личного кабинета: нельзя покупать, продлевать и замораживать подписки. Это появится после входа через Telegram или почту. Настройки VPN доступны и так.',
+          style: TextStyle(color: t.mute, fontSize: 12.5, height: 1.4),
+        ),
+      ),
     ]);
   }
 

@@ -113,6 +113,9 @@ class VpnController extends ChangeNotifier {
   bool get loggedIn => api.loggedIn();
   bool get hasSub => store.str('subUrl').isNotEmpty || store.str('customSub').isNotEmpty;
   bool get custom => store.str('customSub').isNotEmpty;
+
+  /// Вход по ключу без аккаунта: подписка есть, личного кабинета нет. Покупка, управление подписками и настройки VPN недоступны.
+  bool get guest => hasSub && !loggedIn;
   SubInfo? get subInfo => _subInfo;
   List<SubView> get subs => _subsView();
   bool get payPending => store.str('vpnPay').isNotEmpty;
@@ -627,6 +630,27 @@ class VpnController extends ChangeNotifier {
           _push();
           rethrow;
         }
+      });
+
+  /// Вход по ключу без регистрации: ссылка подписки PharmShop или чужой подписки (https://…), либо список серверов (vless://, vmess://, trojan://, ss://).
+  Future<void> keyLogin(String text) async {
+    final t = text.trim().replaceAll(RegExp('^[\'"“”«]+|[\'"“”«»]+\$'), '').trim();
+    if (t.isEmpty) throw AppError('Вставьте ключ подписки');
+    if (_isHttpUrl(t)) return manualUrl(t);
+    return customSub(t);
+  }
+
+  /// Убрать ключ с этого устройства (выход из режима без аккаунта).
+  Future<void> forgetKey() => _h('auth:forgetKey', () async {
+        await _disconnect(true);
+        await store.set({'subUrl': '', 'customSub': '', 'subRaw': '', 'subAt': 0, 'server': ''});
+        _list = [];
+        _servers = [];
+        _subInfo = null;
+        _subsAll = [];
+        _status = VpnStatus.disconnected;
+        _error = '';
+        _push();
       });
 
   Future<void> logout() => _h('auth:logout', () async {

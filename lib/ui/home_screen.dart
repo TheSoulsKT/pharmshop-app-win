@@ -99,7 +99,11 @@ class HomeScreen extends StatelessWidget {
       Row(children: [
         Expanded(child: Btn('Настройки VPN', icon: Icons.tune, onTap: onVpnSettings)),
         const SizedBox(width: 10),
-        Expanded(child: Btn('Подписки', icon: Icons.workspace_premium_outlined, onTap: onPlans)),
+        Expanded(
+          child: c.guest
+              ? Btn('Сменить ключ', icon: Icons.vpn_key_outlined, onTap: () => _changeKey(context, c))
+              : Btn('Подписки', icon: Icons.workspace_premium_outlined, onTap: onPlans),
+        ),
       ]),
       const SizedBox(height: 8),
       Btn('Скорость и пинг', icon: Icons.speed, wide: true, onTap: () => showSpeedSheet(context)),
@@ -109,7 +113,7 @@ class HomeScreen extends StatelessWidget {
       _coreWarn(context, c),
       if (!c.isWindows) const WarnBox(child: Text('Подключение работает только в Windows. Здесь доступен просмотр серверов.')),
       if (si != null) _subCard(context, c, si, t),
-      if (c.custom)
+      if (c.custom && !c.guest)
         Glass(
           margin: const EdgeInsets.only(top: 12),
           radius: 18,
@@ -127,6 +131,7 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(width: 8),
           Text(c.loading ? '· обновление…' : (c.fromCache ? '· из сохранённой копии' : ''), style: TextStyle(color: t.mute, fontSize: 12)),
           const Spacer(),
+          if (!c.guest)
           IconButton(
             tooltip: 'Добавить свою подписку',
             icon: Icon(Icons.add_link, color: t.text),
@@ -145,9 +150,14 @@ class HomeScreen extends StatelessWidget {
         Glass(child: Column(children: [
           Text('Серверов пока нет', style: TextStyle(color: t.mute)),
           const SizedBox(height: 10),
-          Btn('Открыть «Подписки»', primary: true, onTap: onPlans),
+          if (c.guest) Btn('Сменить ключ', primary: true, onTap: () => _changeKey(context, c)) else Btn('Открыть «Подписки»', primary: true, onTap: onPlans),
         ])),
     ]);
+  }
+
+  Future<void> _changeKey(BuildContext context, VpnController c) async {
+    final v = await inputSheet(context, 'Ключ подписки', hint: 'https://… или vless://…', lines: 3, ok: 'Сохранить', note: 'Ссылка подписки PharmShop или другой подписки.');
+    if (v != null && v.trim().isNotEmpty && context.mounted) guard(context, () => c.keyLogin(v));
   }
 
   Widget _modes(BuildContext context, VpnController c, AppTheme t) {

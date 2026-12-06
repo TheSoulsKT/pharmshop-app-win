@@ -201,10 +201,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Row(children: [
             _tile(t, Icons.schedule, 'Журнал', const Color(0xFF22C1DC), () => setState(() => logsOpen = !logsOpen)),
             _tile(t, Icons.speed, 'Скорость', t.green, () => showSpeedSheet(context)),
-            _tile(t, Icons.person_outline, 'Кабинет', const Color(0xFF8B7CFF), () => guard(context, c.openCabinet)),
-            _tile(t, Icons.logout, 'Выйти', t.red, () async {
-              if (await confirmSheet(context, 'Выйти из аккаунта?', 'Сохранённая подписка будет удалена.', ok: 'Выйти', danger: true) && context.mounted) {
-                await guard(context, c.logout);
+            if (!c.guest) _tile(t, Icons.person_outline, 'Кабинет', const Color(0xFF8B7CFF), () => guard(context, c.openCabinet)),
+            _tile(t, Icons.logout, c.guest ? 'Убрать ключ' : 'Выйти', t.red, () async {
+              final ask = c.guest ? ('Убрать ключ?', 'Ключ подписки будет удалён с этого устройства.', 'Убрать') : ('Выйти из аккаунта?', 'Сохранённая подписка будет удалена.', 'Выйти');
+              if (await confirmSheet(context, ask.$1, ask.$2, ok: ask.$3, danger: true) && context.mounted) {
+                await guard(context, c.guest ? c.forgetKey : c.logout);
                 widget.onBack();
               }
             }),
