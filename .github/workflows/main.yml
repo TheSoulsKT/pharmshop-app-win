@@ -1,1 +1,62 @@
+name: Build Windows
 
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Версия из тега
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev"; fi
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          # версия приложения = версия релиза (по ней работает проверка обновлений)
+          sed -i "s/^version: .*/version: ${V%%-*}+${GITHUB_RUN_NUMBER}/" pubspec.yaml
+
+      - name: Платформа Windows
+        run: flutter create --platforms=windows --project-name pharmshop_vpn --org ru.pharmshop .
+
+      - name: Значок приложения
+        shell: bash
+        run: cp assets/icon.ico windows/runner/resources/app_icon.ico
+
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter build windows --release
+
+      - name: Установщик (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.v }}" installer\setup.iss
+
+      - name: Портативный архив
+        shell: pwsh
+        run: Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath dist\PharmShopVPN-Portable-${{ steps.ver.outputs.v }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmShopVPN-${{ steps.ver.outputs.v }}
+          path: dist/*
+
+      - name: Релиз
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
