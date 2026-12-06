@@ -35,11 +35,17 @@ class FlagIcon extends StatelessWidget {
       child: Icon(Icons.public, size: size * .56, color: t.accent),
     );
     if (code.isEmpty) return globe;
-    return ClipOval(
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: SvgPicture.asset('assets/flags/$code.svg', fit: BoxFit.cover, placeholderBuilder: (_) => globe,
+    // Круглый флаг с тонким кольцом и мягкой тенью; файлы лежат в assets/flags/xx.svg (имена строчными).
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: t.text.withOpacity(.14), width: 1.5),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(.28), blurRadius: 10, offset: const Offset(0, 3))],
+      ),
+      child: ClipOval(
+        child: SvgPicture.asset('assets/flags/${code.toLowerCase()}.svg', width: size, height: size, fit: BoxFit.cover, placeholderBuilder: (_) => globe,
             errorBuilder: (_, __, ___) => globe),
       ),
     );
