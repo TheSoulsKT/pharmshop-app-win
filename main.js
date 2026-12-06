@@ -14,6 +14,7 @@ const { ping } = require('./src/core/ping');
 const { Tun, isAdmin } = require('./src/core/tun');
 const { Updater } = require('./src/core/updater');
 const { ensureCore } = require('./src/core/fetchcore');
+const speed = require('./src/core/speed');
 
 // проверка и загрузка обновлений идёт из главного процесса только с GitHub; страницам окна по-прежнему всё внешнее запрещено их CSP
 const GITHUB_RE = /^https:\/\/(api\.github\.com|github\.com|[a-z0-9-]+\.githubusercontent\.com|www\.wintun\.net)\//;
@@ -25,7 +26,7 @@ let haveLock = app.requestSingleInstanceLock();
 if (!haveLock && !RELAUNCHED) { app.quit(); process.exit(0); }
 
 let win = null, tray = null, quitting = false;
-let store, api, xray, sysproxy, tun, upd, coreDir, lastBotUrl = '';
+let store, api, xray, sysproxy, tun, upd, coreDir, lastBotUrl = '', speedCtl = null;
 const MODES = ['system', 'tun', 'proxy'];
 const logBuf = [];
 const S = {
@@ -34,7 +35,8 @@ const S = {
   servers: [],              // [{ name, ping }]  (полные данные серверов остаются в процессе)
   list: [],                 // VpnServer[]
   core: { status: 'idle', text: '', error: '' },   // докачка ядра и TUN-компонентов
-  fromCache: false, loading: false, subInfo: null, subs: [], activeServer: '', activeMode: '', isAdmin: false
+  fromCache: false, loading: false, subInfo: null, subs: [], activeServer: '', activeMode: '', isAdmin: false,
+  speed: { running: false, stage: '', result: null }   // тест скорости
 };
 
 function log(tag, msg) {
@@ -56,8 +58,10 @@ function publicState() {
       adBlock: store.get('adBlock'), mux: store.get('mux'), allowLan: store.get('allowLan'), fragStrong: store.get('fragStrong'),
       autoBest: store.get('autoBest'), logLevel: store.get('logLevel'), customDirect: store.get('customDirect'),
       autostart: store.get('autostart'), startHidden: store.get('startHidden'),
-      autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray'), autoUpdate: store.get('autoUpdate')
+      autoConnect: store.get('autoConnect'), closeToTray: store.get('closeToTray'), autoUpdate: store.get('autoUpdate'),
+      maskLink: store.get('maskLink'), clipClear: store.get('clipClear')
     },
+    speed: S.speed,
     update: upd ? upd.state : null, core: S.core,
     dnsPresets: DNS_PRESETS.map(p => ({ title: p.title, note: p.note })),
     xrayAvailable: xray.available(), geoAvailable: xray.geoAvailable(),
@@ -118,7 +122,26 @@ function infoOf(s) {
 }
 
 let subsAll = [];            // все подписки кабинета (с ссылками, наружу не уходят)
-const subsView = () => subsAll.map((x, i) => Object.assign({ id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl'), renewable: shop.ID_RE.test(VpnApi.subId(x)) }, infoOf(x)));
+const subsView = () => subsAll.map((x, i) => Object.assign({
+  id: i, selectable: !!x.subscription_url, current: !!x.subscription_url && x.subscription_url === store.get('subUrl'), renewable: shop.ID_RE.test(VpnApi.subId(x)),
+  manageable: shop.ID_RE.test(VpnApi.subId(x)), hasLink: /^https:\/\//.test(String(x.subscription_url || '')), linkHost: linkHost(x.subscription_url),
+  devices: Number.isFinite(x.devices) ? x.devices : 0, totalDays: Number.isFinite(x.days) ? x.days : 0, trial: !!x.is_trial,
+  rotateAt: shop.rotateWait(x.link_rotation_available_at)
+}, infoOf(x)));
+function linkHost(u) { try { return new URL(String(u)).host; } catch (e) { return ''; } }
+
+/** Короткая подпись сервера: протокол, защита, транспорт («VLESS · Reality»). Показывается под названием. */
+function kindOf(x) {
+  let o = x && x.outbound;
+  if (!o && x && x.full && Array.isArray(x.full.outbounds)) o = x.full.outbounds.find(b => b && !['freedom', 'blackhole', 'dns', 'loopback'].includes(b.protocol));
+  if (!o) return 'Xray';
+  const proto = { vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', shadowsocks: 'Shadowsocks' }[o.protocol] || String(o.protocol || '').slice(0, 16);
+  const ss = o.streamSettings || {};
+  const sec = ss.security === 'reality' ? 'Reality' : ss.security === 'tls' ? 'TLS' : '';
+  const net = ss.network && ss.network !== 'tcp' ? String(ss.network).toUpperCase().slice(0, 12) : '';
+  return [proto, sec, net].filter(Boolean).join(' · ');
+}
+const srvView = (x, ping) => ({ name: x.name, ping, kind: kindOf(x) });
 
 async function loadServers() {
   const url = store.get('subUrl');
@@ -128,7 +151,7 @@ async function loadServers() {
     const { list, fromCache } = await api.loadServers(url);
     S.list = list; S.fromCache = fromCache;
     const old = new Map(S.servers.map(x => [x.name, x.ping]));
-    S.servers = list.map(x => ({ name: x.name, ping: old.has(x.name) ? old.get(x.name) : null }));
+    S.servers = list.map(x => srvView(x, old.has(x.name) ? old.get(x.name) : null));
     if (!list.some(x => x.name === store.get('server'))) store.set({ server: list[0].name });
     log('sub', `серверов: ${list.length}${fromCache ? ' (из сохранённой копии)' : ''}`);
   } finally { S.loading = false; push(); }
@@ -143,6 +166,7 @@ async function syncAccount() {
   S.subInfo = infoOf(s);
   if (s && s.subscription_url !== cur) store.set({ subUrl: s.subscription_url, subRaw: '', subAt: 0 });
   if (!s) { S.list = []; S.servers = []; log('sub', 'в кабинете нет подписок'); push(); return; }
+  if (S.subInfo && S.subInfo.frozen) { S.list = []; S.servers = []; log('sub', 'подписка заморожена'); push(); return; }   // у замороженной подписки серверов нет
   await loadServers();
 }
 
@@ -179,7 +203,7 @@ function needId(v, what) {
 function subFor(idx) {
   const x = Number.isInteger(idx) ? subsAll[idx] : null;
   const id = x ? VpnApi.subId(x) : '';
-  if (!x || !shop.ID_RE.test(id)) throw new Error('У этой подписки нет номера: продлить её здесь нельзя. Откройте личный кабинет');
+  if (!x || !shop.ID_RE.test(id)) throw new Error('У этой подписки нет номера: управлять ею здесь нельзя. Откройте личный кабинет');
   return id;
 }
 
@@ -230,6 +254,32 @@ async function payStatus() {
   }
   return res;
 }
+
+// ---------- управление подпиской ----------
+
+/** Обновляет подписки после действия (заморозка, новая ссылка, смена тарифа). Сбой загрузки серверов не отменяет сделанное. */
+async function refreshAccount() {
+  try { await syncAccount(); }
+  catch (e) { if (e instanceof AuthException) throw e; log('sub', e.message); }
+  finally { push(); }
+}
+
+const needEmail = v => {
+  const e = typeof v === 'string' ? v.trim() : '';
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e) || e.length > 200) throw new Error('Проверьте адрес почты');
+  return e;
+};
+const needPass = (v, min = 6) => {
+  if (typeof v !== 'string' || v.length < min || v.length > 200) throw new Error('Пароль слишком короткий');
+  return v;
+};
+const needCode = v => {
+  const c = typeof v === 'string' ? v.trim() : '';
+  if (!c || c.length > 32) throw new Error('Введите код из письма');
+  return c;
+};
+const fmtWhen = s => `${s.slice(8, 10)}.${s.slice(5, 7)} ${s.slice(11, 16)}`;
+const arr = v => (Array.isArray(v) ? v : []);
 
 // ---------- подключение ----------
 
@@ -399,6 +449,128 @@ function setupIpc() {
     needProvider(provider);
     return createPayment(() => api.renew(sid, provider, d));
   });
+  // регистрация и сброс пароля по почте
+  handle('auth:regRequest', async (email, password) => { await api.registerRequest(needEmail(email), needPass(password)); });
+  handle('auth:regConfirm', async (email, code, password) => {
+    await api.registerConfirm(needEmail(email), needCode(code), needPass(password));
+    log('auth', 'регистрация выполнена');
+    try { await syncAccount(); } finally { push(); }
+  });
+  handle('auth:resetRequest', async email => { await api.resetRequest(needEmail(email)); });
+  handle('auth:resetConfirm', async (email, code, password) => {
+    const signed = await api.resetConfirm(needEmail(email), needCode(code), needPass(password));
+    log('auth', signed ? 'пароль изменён, вход выполнен' : 'пароль изменён');
+    if (signed) { try { await syncAccount(); } finally { push(); } }
+    return signed;
+  });
+
+  // заморозка, новая ссылка, устройства
+  handle('acct:freeze', async (idx, on) => {
+    const sid = subFor(idx), x = subsAll[idx];
+    if (on && x.subscription_url && x.subscription_url === store.get('subUrl') && (S.status === 'connected' || S.busy)) {
+      if (S.busy) throw new Error('Подождите, идёт подключение');
+      await disconnect(true);   // замороженная подписка не работает: VPN отключаем
+    }
+    await acct(() => (on ? api.freeze(sid) : api.unfreeze(sid)));
+    log('shop', on ? 'подписка заморожена' : 'подписка разморожена');
+    await refreshAccount();
+  });
+  handle('acct:rotate', async idx => {
+    const sid = subFor(idx), x = subsAll[idx];
+    const wait = shop.rotateWait(x.link_rotation_available_at);
+    if (wait) throw new Error(`Ссылку можно обновить с ${fmtWhen(wait)}`);
+    const cur = !!x.subscription_url && x.subscription_url === store.get('subUrl');
+    if (cur && (S.busy || S.status === 'connected')) throw new Error('Чтобы обновить ссылку, сначала отключите VPN');
+    const r = await acct(() => api.rotateLink(sid));
+    if (cur && r && /^https:\/\//.test(String(r.subscription_url || ''))) store.set({ subUrl: r.subscription_url, subRaw: '', subAt: 0 });
+    log('shop', 'ссылка подписки обновлена');
+    await refreshAccount();
+  });
+  handle('acct:devices', async idx => {
+    const sid = subFor(idx);
+    const devices = arr(await acct(() => api.devices(sid))).map(shop.deviceView);
+    let blocks = [];
+    try { blocks = arr(await acct(() => api.deviceBlocks(sid))).map(shop.blockView); }
+    catch (e) { if (e instanceof AuthException) throw e; }   // список отключённых не загрузился — остальное показываем
+    return { devices, blocks };
+  });
+  handle('acct:deviceOff', async (idx, deviceId) => {
+    const sid = subFor(idx);
+    if (!Number.isInteger(deviceId)) throw new Error('Неверный номер устройства');
+    await acct(() => api.disconnectDevice(sid, deviceId));
+    log('shop', 'устройство отключено');
+  });
+  handle('acct:deviceOn', async (idx, hwid) => {
+    const sid = subFor(idx);
+    if (typeof hwid !== 'string' || !hwid || hwid.length > 128) throw new Error('Неверный идентификатор устройства');
+    await acct(() => api.unblockDevice(sid, hwid));
+    log('shop', 'устройство возвращено');
+  });
+
+  // ссылка подписки: наружу уходит только по запросу (показать или скопировать)
+  handle('acct:link', idx => {
+    const x = Number.isInteger(idx) ? subsAll[idx] : null;
+    const u = x && String(x.subscription_url || '');
+    if (!u || !/^https:\/\//.test(u)) throw new Error('У этой подписки нет ссылки');
+    return u;
+  });
+  handle('acct:copyLink', idx => {
+    const x = Number.isInteger(idx) ? subsAll[idx] : null;
+    const u = x && String(x.subscription_url || '');
+    if (!u || !/^https:\/\//.test(u)) throw new Error('У этой подписки нет ссылки');
+    clipboard.writeText(u);
+    if (store.get('clipClear')) {
+      setTimeout(() => { try { if (clipboard.readText() === u) clipboard.clear(); } catch (e) { /* буфер занят */ } }, 60000);   // чистим, только если там всё ещё наша ссылка
+    }
+    return { clears: !!store.get('clipClear') };
+  });
+
+  // трафик, баланс, смена тарифа
+  handle('acct:packs', async idx => shop.packsView(await acct(() => api.trafficPacks(subFor(idx)))));
+  handle('acct:packPay', (idx, gb, provider) => {
+    const sid = subFor(idx);
+    shop.validGb(gb); needProvider(provider);
+    return createPayment(() => api.trafficIntent(sid, gb, provider));
+  });
+  handle('acct:balance', async () => shop.balanceOf(await acct(() => api.profile())));
+  handle('acct:topup', (rub, provider) => {
+    const minor = shop.topupMinor(rub); needProvider(provider);
+    return createPayment(() => api.topup(minor, provider));
+  });
+  handle('acct:upgradeOptions', async idx => {
+    const sid = subFor(idx), x = subsAll[idx];
+    const cands = shop.upgradeCandidates(await acct(() => api.plans()), x);
+    const options = [];
+    let lastErr = '';
+    for (const p of cands) {
+      try { options.push(shop.upgradeView(p, await acct(() => api.upgradeQuote(sid, p.uuid)))); }
+      catch (e) { if (e instanceof AuthException) throw e; lastErr = e.message; }
+    }
+    let balance = -1;
+    try { balance = shop.balanceOf(await acct(() => api.profile())); } catch (e) { if (e instanceof AuthException) throw e; }
+    return { total: cands.length, options, balance, lastErr };
+  });
+  handle('acct:upgrade', async (idx, planUuid) => {
+    const sid = subFor(idx);
+    needId(planUuid, 'тариф');
+    await acct(() => api.upgrade(sid, planUuid));
+    log('shop', 'тариф изменён');
+    await refreshAccount();
+  });
+
+  // проверка пинга и скорости
+  handle('speed:start', () => {
+    if (S.speed.running) return;
+    speedCtl = new AbortController();
+    const send = () => { if (win && !win.isDestroyed()) win.webContents.send('speed', S.speed); };
+    S.speed = { running: true, stage: 'Запуск…', result: null }; send();
+    const ses = session.fromPartition('speedtest');   // отдельная сессия: на неё не действует запрет внешних запросов окна
+    speed.run((u, o) => ses.fetch(u, o), speedCtl, (result, stage) => { S.speed = { running: true, stage, result }; send(); })
+      .then(result => { S.speed = { running: false, stage: '', result: speedCtl && speedCtl.signal.aborted ? null : result }; })
+      .catch(e => { log('speed', e.message); S.speed = { running: false, stage: '', result: null, error: e.message }; })
+      .finally(() => { speedCtl = null; send(); });
+  });
+  handle('speed:stop', () => { if (speedCtl) speedCtl.abort(); });
   handle('shop:status', () => payStatus());
   handle('shop:cancel', () => { store.set({ vpnPay: '' }); push(); });
   handle('vpn:connect', () => connect());
@@ -413,7 +585,7 @@ function setupIpc() {
       next.mode = patch.mode;
     }
     if (Number.isInteger(patch.dns) && patch.dns >= 0 && patch.dns < DNS_PRESETS.length) next.dns = patch.dns;
-    for (const k of ['fragment', 'ipv6', 'bypassRu', 'adBlock', 'mux', 'allowLan', 'fragStrong', 'autoBest', 'autostart', 'startHidden', 'autoConnect', 'closeToTray', 'autoUpdate']) if (validBool(patch[k])) next[k] = patch[k];
+    for (const k of ['fragment', 'ipv6', 'bypassRu', 'adBlock', 'mux', 'allowLan', 'fragStrong', 'autoBest', 'autostart', 'startHidden', 'autoConnect', 'closeToTray', 'autoUpdate', 'maskLink', 'clipClear']) if (validBool(patch[k])) next[k] = patch[k];
     if (patch.logLevel !== undefined) {
       if (!LOG_LEVELS.includes(patch.logLevel)) throw new Error('Неизвестный уровень журнала');
       next.logLevel = patch.logLevel;
@@ -551,7 +723,7 @@ app.whenReady().then(async () => {
       const cached = store.get('subRaw');
       if (cached) {
         S.list = sub.parse(cached); S.fromCache = true;
-        S.servers = S.list.map(x => ({ name: x.name, ping: null }));
+        S.servers = S.list.map(x => srvView(x, null));
         push();
       }
     } catch (e) { /* копия повреждена */ }

@@ -209,3 +209,68 @@ html[data-anim="0"] body::before { animation: none !important; }
 .sheet-item { text-align: left; padding: 13px 14px; border-radius: 14px; border: 1px solid var(--edge); background: color-mix(in srgb, var(--bg) 38%, transparent); color: var(--text); font: inherit; cursor: pointer; transition: border-color .15s; }
 .sheet-item:hover { border-color: var(--accent); }
 .sheet-body input[type=number] { margin: 4px 0 10px; }
+
+/* ===== Серверы: круглые флаги, протокол, шкала пинга ===== */
+.servers li.sv { gap: 13px; padding: 11px 14px 11px 12px; }
+.sv-ic { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 14%, transparent), 0 8px 18px -8px rgba(0,0,0,.65); transition: box-shadow .2s, transform .2s; }
+.sv-ic::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: linear-gradient(150deg, rgba(255,255,255,.28), rgba(255,255,255,0) 46%, rgba(0,0,0,.18)); }
+.sv-ic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sv-ic.globe { color: var(--accent); background: radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--accent) 34%, transparent), color-mix(in srgb, var(--accent2) 14%, var(--card))); }
+.servers li:hover .sv-ic { transform: scale(1.06); }
+.servers li.sel .sv-ic { box-shadow: 0 0 0 2.5px var(--accent), 0 0 0 7px color-mix(in srgb, var(--accent) 22%, transparent), 0 10px 22px -8px var(--accent); }
+.sv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sv-main .name { flex: none; font-weight: 700; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-kind { font-size: 11.5px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-ping { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--mute); }
+.sv-ping.good { color: var(--green); } .sv-ping.mid { color: var(--amber); } .sv-ping.bad { color: var(--red); }
+.sv-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+.sv-bars i { width: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 22%, transparent); }
+.sv-bars i:nth-child(1) { height: 5px; } .sv-bars i:nth-child(2) { height: 9px; } .sv-bars i:nth-child(3) { height: 14px; }
+.sv-bars i.on { background: currentColor; }
+.sv-ms { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 0; }
+.sv-ms:empty { display: none; }
+.sv-check { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #fff;
+  border: 2px solid color-mix(in srgb, var(--text) 22%, transparent); transition: .15s; }
+.servers li.sel .sv-check { background: var(--accent); border-color: var(--accent); box-shadow: 0 4px 12px -3px var(--accent); }
+.servers li.sv:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ===== Карточка подписки: ссылка, действия, устройства ===== */
+.plan-card.sub-card { flex-direction: column; align-items: stretch; gap: 12px; }
+.sc-top { display: flex; align-items: center; gap: 14px; }
+.dev-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin: 2px 0; padding: 3px 10px 3px 8px; border-radius: 99px; font-size: 12px; color: var(--mute);
+  background: color-mix(in srgb, var(--bg) 40%, transparent); border: 1px solid var(--edge); }
+.lk { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border-radius: 16px; background: color-mix(in srgb, var(--bg) 40%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--edge)); }
+.lk-text { flex: 1; min-width: 0; font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.lk-text.click { cursor: pointer; user-select: none; }
+.lk-copy { position: relative; overflow: hidden; flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; cursor: pointer; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent); display: inline-flex; align-items: center; justify-content: center; }
+.lk-hint { margin-top: 4px; }
+.sub-card .tile-grid { margin: 0; }
+.sub-card .tile { padding: 12px 4px; font-size: 11.5px; text-align: center; line-height: 1.2; }
+.sub-card .tile-ic { width: 40px; height: 40px; }
+.dev-box { padding: 12px 14px; border-radius: 16px; background: color-mix(in srgb, var(--bg) 38%, transparent); border: 1px solid var(--edge); }
+.dev-box[hidden] { display: none; }
+.dev-title { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dev-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--edge); }
+.dev-title + .dev-row, .dev-sub + .dev-row { border-top: 0; }
+.dev-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dev-main b, .dev-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-sub { margin: 10px 0 2px; }
+.acct-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.acct-card .tile-grid { margin: 0; }
+.bal { display: flex; align-items: center; gap: 10px; }
+.bal .ic { color: var(--green); }
+.bal b { margin-left: auto; font-size: 20px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.mail-links { margin-top: 2px; }
+
+/* ===== Скорость и пинг ===== */
+.sp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.sp-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 14px 8px; border-radius: 18px; border: 1px solid var(--edge); background: color-mix(in srgb, var(--bg) 40%, transparent); }
+.sp-v { font-size: 30px; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.sp-s { min-height: 1.3em; }
+.sp-stage { text-align: center; min-height: 1.4em; margin: 0 0 10px; }
+.sheet .btn.wide { width: 100%; margin-bottom: 10px; }

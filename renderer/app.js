@@ -59,7 +59,6 @@ function render() {
   show('view-settings', screen === 'settings' && !needLogin);
   show('view-vpn', screen === 'vpn' && !needLogin);
   show('view-plans', screen === 'plans' && !needLogin);
-  show('btn-plans', !needLogin);
   if (screen !== 'auto' && needLogin) screen = 'auto';
   if (needLogin) {
     loginHold.show('login|' + themeKey(), () => Hero.make({ cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram или по почте. Ключ подписки появится здесь', stats: [] }));
@@ -93,7 +92,7 @@ function renderMain() {
   let hs;
   if (noSub) {
     hs = si0 && si0.frozen
-      ? { cs: 1, title: 'Подписка заморожена', sub: 'Разморозьте её в личном кабинете, чтобы снова пользоваться VPN' }
+      ? { cs: 1, title: 'Подписка заморожена', sub: 'Разморозьте её в разделе «Подписки», чтобы снова пользоваться VPN' }
       : { cs: 2, title: 'Нет активной подписки', sub: 'Оформите тариф в разделе «Подписки» — ключ появится здесь сразу после оплаты' };
   } else {
     const plan = si0 && si0.name ? UI.fmt.planName(si0.name) : '';
@@ -165,17 +164,15 @@ function renderMain() {
   const ul = $('servers');
   ul.textContent = '';
   for (const sv of st.servers) {
-    const li = document.createElement('li');
-    if (sv.name === st.selected) li.className = 'sel';
-    const r = document.createElement('span'); r.className = 'radio';
-    const [fl, title] = UI.splitName(sv.name);
-    const n = document.createElement('span'); n.className = 'name'; n.textContent = title; n.title = sv.name;
-    const ms = document.createElement('span'); ms.className = 'ms';
-    if (sv.ping == null) ms.textContent = '';
-    else if (sv.ping < 0) { ms.textContent = 'нет ответа'; ms.classList.add('bad'); }
-    else { ms.textContent = `${sv.ping} мс`; ms.classList.add(sv.ping < 120 ? 'good' : sv.ping < 300 ? 'mid' : 'bad'); }
-    li.append(r, UI.flag(fl, 18), n, ms);
+    const on = sv.name === st.selected;
+    const [, title] = UI.splitName(sv.name);
+    const li = UI.h('li', { class: 'sv' + (on ? ' sel' : ''), tabindex: '0', role: 'button', 'aria-pressed': String(on), 'aria-label': sv.name },
+      UI.serverIcon(sv.name, 44),
+      UI.h('span', { class: 'sv-main' }, UI.h('span', { class: 'name', text: title, title: sv.name }), sv.kind ? UI.h('span', { class: 'sv-kind', text: sv.kind }) : null),
+      UI.pingMeter(sv.ping),
+      UI.h('span', { class: 'sv-check' }, on ? Ic.icon('CHECK', 14) : null));
     li.addEventListener('click', () => pick(sv.name));
+    li.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(sv.name); } });
     ul.appendChild(li);
   }
   show('empty', !st.servers.length && !st.loading);
@@ -221,6 +218,7 @@ function renderSettings() {
   $('set-auto').checked = c.autostart; $('set-hidden').checked = c.startHidden;
   $('set-autoconn').checked = c.autoConnect; $('set-tray').checked = c.closeToTray;
   $('set-updauto').checked = c.autoUpdate;
+  $('set-mask').checked = c.maskLink; $('set-clip').checked = c.clipClear;
   show('apply-note', st.status === 'connected'); show('apply-note-vpn', st.status === 'connected');
   if (screen === 'vpn') renderVpn();
   $('ver').textContent = `Версия ${st.version}`;
@@ -361,7 +359,7 @@ function pollPay(reset) {
   payNote = reset ? '⏳ Проверяем оплату…' : '⏳ Ждём подтверждение оплаты…';
   paintPending();
   call(window.vpn.payStatus).then(res => {
-    if (res === 'done') { payActive = false; payNote = ''; toast('Оплата прошла — подписка готова'); plansTab = 0; planBodyKey = ''; if (screen === 'plans') renderPlans(); return; }
+    if (res === 'done') { payActive = false; payNote = ''; mineUi.balAt = 0; toast('Оплата прошла — подписка готова'); plansTab = 0; planBodyKey = ''; if (screen === 'plans') renderPlans(); return; }
     if (res === 'failed') { payActive = false; payNote = ''; toast('Платёж отменён или истёк'); return; }
     if (my !== payGen) return;
     if (res === 'none') { payActive = false; return; }
@@ -416,9 +414,200 @@ async function renewQuote(x, days) {
   });
 }
 
+// ----- действия с подпиской: оплата, трафик, баланс, смена тарифа, заморозка, ссылка, устройства -----
+const mineUi = { busy: false, balance: -1, balAt: 0, dev: {}, devOpen: {} };
+
+const askMethods = async () => {
+  const cat = shopS.cat || await loadCatalog(false);
+  if (!cat || !cat.methods.length) throw new Error(shopS.err ? 'Не удалось загрузить способы оплаты: ' + shopS.err : 'Оплата сейчас недоступна');
+  return cat.methods;
+};
+function pickMethod(methods, onPick) {
+  listSheet('Способ оплаты', methods.map(m => m.name), i => onPick(methods[i]));
+}
+function confirmPay(text, go) { UI.confirmSheet('Перейти к оплате?', text, 'Продолжить', go); }
+
+/** Платёж создан: страница оплаты открылась в браузере, дальше ждём подтверждение. */
+async function startPay(fn, ...args) {
+  try {
+    const r = await call(fn, ...args);
+    toast(r.opened ? 'Платёж создан. Оплатите в браузере' : 'Браузер не открылся, ссылка на оплату скопирована');
+    payGaveUp = false; pollPay(true);
+  } catch (e) { toast(e.message); }
+}
+
+async function trafficFlow(x) {
+  toast('Загружаем пакеты…');
+  let packs, methods;
+  try { methods = await askMethods(); packs = await call(window.vpn.packs, x.id); } catch (e) { toast(e.message); return; }
+  if (!packs.length) { toast('Пакетов трафика сейчас нет'); return; }
+  const items = packs.map(p => `${p.gb} ГБ — ${rub(p.price)}`);
+  listSheet('Докупить трафик', items, i => pickMethod(methods, m => confirmPay(`Докупить трафик: ${items[i]}`, () => startPay(window.vpn.packPay, x.id, packs[i].gb, m.id))));
+}
+
+function askTopup(prefillMinor) {
+  askMethods().then(methods => {
+    UI.sheet('Пополнить баланс', (box, close) => {
+      const inp = UI.h('input', { type: 'number', min: '1', max: '100000', placeholder: 'сумма, ₽' });
+      if (prefillMinor > 0) inp.value = String(Math.floor((prefillMinor + 99) / 100));
+      const err = UI.h('div', { class: 'err', hidden: true });
+      const go = () => {
+        const n = parseInt(inp.value, 10);
+        if (!(n >= 1 && n <= 100000)) { err.textContent = 'Введите сумму в рублях: от 1 до 100000'; err.hidden = false; return; }
+        close(); pickMethod(methods, m => confirmPay(`Пополнение баланса: ${n} ₽`, () => startPay(window.vpn.topup, n, m.id)));
+      };
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+      box.append(inp, err, UI.btnGrid([UI.gbtn('Отмена', false, close), UI.gbtn('Продолжить', true, go)]));
+    });
+  }).catch(e => toast(e.message));
+}
+
+async function upgradeFlow(x) {
+  toast('Считаем доплату…');
+  let r;
+  try { r = await call(window.vpn.upgradeOptions, x.id); } catch (e) { toast('Не удалось загрузить тарифы: ' + e.message); return; }
+  if (!r.total) { toast('Тарифов с большим числом устройств нет'); return; }
+  if (!r.options.length) { toast('Не удалось посчитать доплату: ' + r.lastErr); return; }
+  const items = r.options.map(o => `${o.name} · ${UI.fmt.devices(o.devices)} — доплата ${rub(o.charge)}`);
+  listSheet('Больше устройств', items, i => {
+    const o = r.options[i], name = `${o.name} · ${UI.fmt.devices(o.devices)}`;
+    if (!o.enough) {
+      const have = r.balance >= 0 ? `На балансе ${rub(r.balance)}.` : '';
+      UI.confirmSheet('Не хватает баланса', `Нужно ${rub(o.charge)}. ${have} Пополните баланс и повторите.`, 'Пополнить', () => {
+        const need = r.balance >= 0 ? o.charge - r.balance : o.charge;
+        askTopup(need > 0 ? need : o.charge);
+      });
+    } else {
+      UI.confirmSheet(`Перейти на «${name}»?`, `С баланса спишется ${rub(o.charge)}. Срок подписки не изменится.`, 'Перейти', async () => {
+        if (mineUi.busy) return;
+        mineUi.busy = true;
+        try { await call(window.vpn.upgrade, x.id, o.uuid); mineUi.balAt = 0; toast('Тариф изменён'); } catch (e) { toast('Ошибка: ' + e.message); }
+        mineUi.busy = false;
+      });
+    }
+  });
+}
+
+function freezeFlow(x) {
+  const go = async () => {
+    if (mineUi.busy) return;
+    mineUi.busy = true;
+    try { await call(window.vpn.freeze, x.id, !x.frozen); toast(x.frozen ? 'Подписка разморожена' : 'Подписка заморожена'); } catch (e) { toast('Ошибка: ' + e.message); }
+    mineUi.busy = false;
+  };
+  if (x.frozen) go();
+  else UI.confirmSheet('Заморозить подписку?', 'Подписка будет приостановлена, VPN отключится. Разморозить её можно в любой момент.', 'Заморозить', go);
+}
+
+function rotateFlow(x) {
+  const wait = x.rotateAt && Date.parse(x.rotateAt.slice(0, 19) + 'Z') > Date.now() ? x.rotateAt : '';
+  if (wait) { toast(`Ссылку можно обновить с ${UI.fmt.dateTime(wait)}`); return; }
+  UI.confirmSheet('Обновить ссылку?', 'Старая ссылка перестанет работать, и по ней больше никто не подключится. Кто уже подключился по ней, останется до конца срока подписки.', 'Обновить', async () => {
+    if (mineUi.busy) return;
+    mineUi.busy = true;
+    try { await call(window.vpn.rotate, x.id); toast('Ссылка обновлена'); } catch (e) { toast('Ошибка: ' + e.message); }
+    mineUi.busy = false;
+  });
+}
+
+// ----- устройства -----
+async function loadDevices(x, box) {
+  const d = mineUi.dev[x.id] = { loading: true, err: '', devices: [], blocks: [] };
+  paintDevices(x, box);
+  try { Object.assign(d, await call(window.vpn.devices, x.id)); } catch (e) { d.err = e.message; }
+  d.loading = false;
+  paintDevices(x, box);
+}
+function paintDevices(x, box) {
+  const { h } = UI, d = mineUi.dev[x.id];
+  box.textContent = '';
+  if (!d || d.loading) { box.append(h('p', { class: 'muted small', text: 'Загружаем устройства…' })); return; }
+  if (d.err) { box.append(h('p', { class: 'err-text small', text: 'Не удалось загрузить: ' + d.err }), UI.btn('Повторить', false, () => loadDevices(x, box))); return; }
+  const act = (fn, okText) => async () => {
+    try { await call(fn); toast(okText); } catch (e) { toast('Ошибка: ' + e.message); return; }
+    loadDevices(x, box);
+  };
+  box.append(h('div', { class: 'dev-title' }, Ic.icon('PHONE', 16), h('b', { text: `Устройства: ${d.devices.length}` })));
+  if (!d.devices.length) box.append(h('p', { class: 'muted small', text: 'Пока ни одно устройство не подключено' }));
+  for (const v of d.devices) {
+    const sub = [v.os, v.ip, v.lastSeen ? `был ${UI.fmt.dateTime(v.lastSeen)}` : ''].filter(Boolean).join(' · ');
+    box.append(h('div', { class: 'dev-row' },
+      h('div', { class: 'dev-main' }, h('b', { text: v.name }), h('span', { class: 'muted small', text: sub })),
+      v.id == null ? null : UI.chip('Отключить', false, () => UI.confirmSheet(`Отключить «${v.name}»?`, 'Устройство потеряет доступ. Вернуть его можно в списке отключённых.', 'Отключить',
+        act(() => window.vpn.deviceOff(x.id, v.id), 'Устройство отключено'), { danger: true }))));
+  }
+  if (d.blocks.length) {
+    box.append(h('div', { class: 'dev-sub muted small', text: 'Отключённые' }));
+    for (const b of d.blocks) {
+      box.append(h('div', { class: 'dev-row' },
+        h('div', { class: 'dev-main' }, h('b', { text: b.name }), h('span', { class: 'muted small', text: b.blockedAt ? `отключено ${UI.fmt.dateTime(b.blockedAt)}` : '' })),
+        UI.chip('Вернуть', false, act(() => window.vpn.deviceOn(x.id, b.hwid), 'Устройство возвращено'))));
+    }
+  }
+}
+
+// ----- ссылка подписки -----
+function linkRow(x) {
+  const { h } = UI;
+  const hidden = `https://${x.linkHost || '…'}/••••••••••••`;
+  const txt = h('span', { class: 'lk-text', text: hidden });
+  const masked = st.settings.maskLink;
+  let shown = false;
+  const showReal = async on => {
+    shown = on;
+    if (!on) { txt.textContent = hidden; return; }
+    try { txt.textContent = await call(window.vpn.link, x.id); } catch (e) { shown = false; toast(e.message); }
+  };
+  if (masked) { txt.classList.add('click'); txt.title = 'Нажмите, чтобы показать или скрыть'; txt.addEventListener('click', () => showReal(!shown)); }
+  else showReal(true);
+  const copy = h('button', { type: 'button', class: 'lk-copy rip press', title: 'Скопировать ссылку', 'aria-label': 'Скопировать ссылку',
+    onclick: async () => {
+      try { const r = await call(window.vpn.copyLink, x.id); toast(r.clears ? 'Ссылка скопирована. Буфер очистится через минуту' : 'Ссылка подписки скопирована'); } catch (e) { toast(e.message); }
+    } }, Ic.icon('COPY', 20));
+  return h('div', {}, h('div', { class: 'lk' }, txt, copy), masked ? h('div', { class: 'muted small lk-hint', text: 'Нажмите на ссылку, чтобы показать или скрыть' }) : null);
+}
+
+// ----- баланс -----
+function loadBalance(force) {
+  if (!st.loggedIn) return;
+  if (!force && Date.now() - mineUi.balAt < 30000) return;
+  mineUi.balAt = Date.now();
+  call(window.vpn.balance).then(v => { mineUi.balance = v; const e = $('bal-val'); if (e) e.textContent = v >= 0 ? rub(v) : '—'; }).catch(() => { mineUi.balAt = 0; });
+}
+
+// ----- проверка пинга и скорости -----
+let speedPaint = null;
+function speedSheet() {
+  const { h } = UI;
+  UI.sheet('Скорость и пинг', (box, close) => {
+    const cell = (cap, unit) => {
+      const v = h('b', { class: 'sp-v', text: '—' }), sub = h('span', { class: 'muted small sp-s', text: '' });
+      return { el: h('div', { class: 'sp-cell' }, h('span', { class: 'muted small', text: cap }), v, h('span', { class: 'muted small', text: unit }), sub), v, s: sub };
+    };
+    const c = { vpn: cell('Сайт VPN', 'мс'), net: cell('Интернет', 'мс'), down: cell('Скачивание', 'Мбит/с'), up: cell('Отдача', 'Мбит/с') };
+    const stage = h('p', { class: 'muted small sp-stage', text: '' });
+    const go = h('button', { type: 'button', class: 'btn primary wide rip press' });
+    const fm = v => (v < 0 ? '—' : v >= 100 ? v.toFixed(0) : v.toFixed(1));
+    const paint = () => {
+      const s = st.speed || { running: false, result: null }, r = s.result;
+      c.vpn.v.textContent = r && r.vpnPing >= 0 ? String(r.vpnPing) : '—'; c.vpn.s.textContent = r && r.vpnJitter >= 0 ? `±${r.vpnJitter}` : '';
+      c.net.v.textContent = r && r.netPing >= 0 ? String(r.netPing) : '—'; c.net.s.textContent = r && r.netJitter >= 0 ? `±${r.netJitter}` : '';
+      c.down.v.textContent = r ? fm(r.down) : '—'; c.up.v.textContent = r ? fm(r.up) : '—';
+      stage.textContent = s.running ? s.stage : s.error ? 'Ошибка: ' + s.error : r ? 'Готово' : (st.status === 'connected' ? 'VPN включён: тест покажет скорость через него.' : 'VPN выключен: тест покажет скорость напрямую.');
+      go.textContent = s.running ? 'Остановить' : r ? 'Проверить ещё раз' : 'Проверить';
+    };
+    go.addEventListener('click', () => call(st.speed && st.speed.running ? window.vpn.speedStop : window.vpn.speedStart).catch(e => toast(e.message)));
+    speedPaint = paint;
+    box.append(h('div', { class: 'sp-grid' }, c.vpn.el, c.net.el, c.down.el, c.up.el), stage, go,
+      h('p', { class: 'hint', text: 'Пинг — время ответа, скорость измеряется через speed.cloudflare.com. Тест занимает около 20 секунд и расходует немного трафика.' }));
+    paint();
+  }, { onClose: () => { speedPaint = null; if (st && st.speed && st.speed.running) call(window.vpn.speedStop).catch(() => {}); } });
+}
+
 // ----- вкладка «Подписки» -----
 function paintMine() {
   const subs = st.subs || [], { h } = UI, box = $('plans-body'), C = Theme.c;
+  const pink = Theme.light ? '#E0489A' : '#F472B6', orange = Theme.light ? '#D9741A' : '#FB923C';
   const card = x => {
     const ok = x.active && !x.frozen;
     const stateText = x.frozen ? 'Заморожена' : x.active ? 'Активна' : 'Не активна';
@@ -430,14 +619,35 @@ function paintMine() {
     const use = x.current ? h('span', { class: 'badge ok', text: 'Выбрана' })
       : x.selectable ? UI.btn('Использовать', false, async () => { try { await call(window.vpn.useSub, x.id); toast('Подписка выбрана'); } catch (e) { toast(e.message); } })
         : h('span', { class: 'muted small', text: 'Нет ссылки' });
-    const renew = x.renewable && !x.lifetime && st.loggedIn ? UI.btn('Продлить', true, () => renewFlow(x)) : null;
-    return h('div', { class: 'plan-card' + (x.current ? ' cur' : ''), vars: { '--c': tone } },
+    const top = h('div', { class: 'sc-top' },
       h('div', { class: 'pc-ic' }, Ic.icon(x.frozen ? 'SNOW' : x.lifetime ? 'STAR' : 'CROWN', 24)),
       h('div', { class: 'pc-main' },
         h('div', { class: 'pc-top' }, h('b', { class: 'pc-name', text: UI.fmt.planName(x.name) || 'Подписка' }), h('span', { class: 'badge ' + (ok ? 'ok' : 'bad'), text: stateText })),
         h('div', { class: 'muted small', text: [left, until].filter(Boolean).join(' · ') }),
+        x.devices > 0 ? h('div', { class: 'dev-pill' }, Ic.icon('PHONE', 13), h('span', { text: UI.fmt.devices(x.devices) })) : null,
         hasLimit ? h('div', {}, UI.gradBar(f > 0.9 ? C.red : C.accent, f > 0.9 ? C.amber : C.accent2 || C.accent, f), h('div', { class: 'muted small', text: `${fmtBytes(x.used)} из ${fmtBytes(x.limit)}` })) : (x.used != null ? h('div', { class: 'muted small', text: `Израсходовано ${fmtBytes(x.used)}` }) : null)),
-      h('div', { class: 'pc-act' }, use, renew));
+      h('div', { class: 'pc-act' }, use));
+
+    const kids = [top];
+    if (x.hasLink) kids.push(linkRow(x));
+
+    if (st.loggedIn && x.manageable) {
+      const devBox = h('div', { class: 'dev-box', hidden: !mineUi.devOpen[x.id] });
+      const tiles = [];
+      if (x.renewable && !x.lifetime) tiles.push(UI.tile('RENEW', 'Продлить', C.green, () => renewFlow(x)));
+      if (!x.trial && !x.lifetime) tiles.push(UI.tile('USERS', 'Больше устройств', C.violet, () => upgradeFlow(x)));
+      if (hasLimit) tiles.push(UI.tile('CHART', 'Докупить трафик', orange, () => trafficFlow(x)));
+      tiles.push(UI.tile('PHONE', 'Мои устройства', C.accent, () => {
+        const open = devBox.hidden;
+        mineUi.devOpen[x.id] = open; devBox.hidden = !open;
+        if (open && !mineUi.dev[x.id]) loadDevices(x, devBox);
+      }));
+      tiles.push(UI.tile(x.frozen ? 'SUN' : 'SNOW', x.frozen ? 'Разморозить' : 'Заморозить', x.frozen ? C.amber : C.cyan, () => freezeFlow(x)));
+      if (x.hasLink) tiles.push(UI.tile('LINK', 'Новая ссылка', pink, () => rotateFlow(x)));
+      kids.push(UI.grid(tiles, 3), devBox);
+      if (mineUi.devOpen[x.id]) { if (mineUi.dev[x.id]) paintDevices(x, devBox); else loadDevices(x, devBox); }
+    }
+    return h('div', { class: 'plan-card sub-card' + (x.current ? ' cur' : ''), vars: { '--c': tone } }, kids);
   };
   box.textContent = '';
   if (!subs.length) {
@@ -445,10 +655,19 @@ function paintMine() {
   } else {
     box.append(h('div', { class: 'sec-title', text: subs.length > 1 ? `Мои подписки (${subs.length})` : 'Моя подписка' }), h('div', { class: 'plan-list' }, subs.map(card)));
   }
+
+  // аккаунт: баланс, скорость
+  const extra = [];
+  if (st.loggedIn) extra.push(UI.tile('WALLET', 'Пополнить баланс', C.green, () => askTopup(0)));
+  extra.push(UI.tile('SPEED', 'Скорость и пинг', C.cyan, speedSheet));
+  box.append(h('div', { class: 'sec-title', text: 'Аккаунт' }),
+    h('div', { class: 'card acct-card' },
+      st.loggedIn ? h('div', { class: 'bal' }, Ic.icon('WALLET', 20), h('span', { class: 'muted', text: 'Баланс' }), h('b', { id: 'bal-val', text: mineUi.balance >= 0 ? rub(mineUi.balance) : '…' })) : null,
+      UI.grid(extra, extra.length)));
+  loadBalance(false);
   box.append(h('div', { class: 'row plans-foot' },
-    UI.btn(st.loading ? 'Обновляем…' : 'Обновить список', false, async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } }),
-    UI.btn('Личный кабинет', false, openCabinet)),
-    h('p', { class: 'hint', text: 'Устройства, заморозка и новая ссылка подписки пока доступны в личном кабинете.' }));
+    UI.btn(st.loading ? 'Обновляем…' : 'Обновить список', false, async () => { try { await call(window.vpn.refresh); loadBalance(true); toast('Список обновлён'); } catch (e) { toast(e.message); } }),
+    UI.btn('Личный кабинет', false, openCabinet)));
 }
 
 // ----- вкладка «Купить» -----
@@ -519,7 +738,7 @@ function renderPlans() {
   plansTabs.select(plansTab, false);
   if (st.payPending && !payActive && !payGaveUp) pollPay(true);
   paintPending();
-  const key = plansTab === 0 ? ['m', JSON.stringify(st.subs || []), st.loading, st.loggedIn, Theme.c.accent].join('|')
+  const key = plansTab === 0 ? ['m', JSON.stringify(st.subs || []), st.loading, st.loggedIn, Theme.c.accent, Theme.light ? 1 : 0, st.settings.maskLink].join('|')
     : ['b', st.loggedIn, !!shopS.cat, shopS.loading, shopS.err].join('|');
   if (key !== planBodyKey) {
     planBodyKey = key;
@@ -582,12 +801,80 @@ async function saveSetting(patch) {
   try { await call(window.vpn.setSettings, patch); setErr(id, ''); } catch (e) { setErr(id, e.message); }
 }
 
+// ---------- регистрация и сброс пароля по почте ----------
+// Шторка с шагами: регистрация (почта и пароль → код из письма), сброс (почта → код и новый пароль). Пароль живёт только в памяти шторки.
+function authSheet(start) {
+  const { h } = UI;
+  UI.sheet(start === 'reg' ? 'Регистрация' : 'Сброс пароля', (box, close) => {
+    let email = $('in-email').value.trim(), pwd = '', working = false;
+    const info = h('div', { class: 'sheet-msg', hidden: true });
+    const say = (t, bad) => { info.hidden = !t; info.textContent = t || ''; info.classList.toggle('err-text', !!bad); };
+    const field = (ph, type, val) => { const i = h('input', { type, placeholder: ph, autocomplete: 'off', spellcheck: 'false' }); i.value = val || ''; return i; };
+    const okMail = v => /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(v);
+    const task = async (wait, fn, next) => {
+      if (working) return;
+      working = true; say(wait);
+      try { await fn(); working = false; say(''); next(); }
+      catch (e) { working = false; say(e.message || 'Не удалось выполнить запрос', true); }
+    };
+    const link = (t, fn) => h('button', { type: 'button', class: 'link', text: t, onclick: () => { if (!working) fn(); } });
+    const resend = fn => link('Отправить код ещё раз', () => task('Проверка и отправка кода…', fn, () => say('Код отправлен ещё раз')));
+    const draw = (...kids) => { box.textContent = ''; box.append(...kids, info); say(''); const f = box.querySelector('input'); if (f) f.focus(); };
+    const enter = (inp, fn) => inp.addEventListener('keydown', e => { if (e.key === 'Enter') fn(); });
+    const bad = t => say(t, true);
+
+    function regStart() {
+      const e = field('Почта', 'email', email), p = field('Пароль (не короче 6 символов)', 'password', pwd);
+      const go = () => {
+        email = e.value.trim(); pwd = p.value;
+        if (!okMail(email)) return bad('Проверьте адрес почты');
+        if (pwd.length < 6) return bad('Пароль слишком короткий');
+        task('Проверка и отправка кода… это займёт несколько секунд', () => call(window.vpn.regRequest, email, pwd), regCode);
+      };
+      enter(e, go); enter(p, go);
+      draw(h('p', { class: 'sheet-msg', text: 'Укажите почту и придумайте пароль: пришлём код подтверждения.' }), e, p, UI.btnGrid([UI.gbtn('Отмена', false, close), UI.gbtn('Получить код', true, go)]));
+    }
+    function regCode() {
+      const c = field('Код из письма', 'text');
+      const go = () => {
+        if (!c.value.trim()) return bad('Введите код из письма');
+        task('Подтверждаем…', () => call(window.vpn.regConfirm, email, c.value.trim(), pwd), () => { close(); toast('Регистрация выполнена'); });
+      };
+      enter(c, go);
+      draw(h('p', { class: 'sheet-msg', text: `Код отправлен на ${email}` }), c, UI.btnGrid([UI.gbtn('Назад', false, regStart), UI.gbtn('Подтвердить', true, go)]),
+        resend(() => call(window.vpn.regRequest, email, pwd)));
+    }
+    function resetStart() {
+      const e = field('Почта', 'email', email);
+      const go = () => {
+        email = e.value.trim();
+        if (!okMail(email)) return bad('Проверьте адрес почты');
+        task('Проверка и отправка кода… это займёт несколько секунд', () => call(window.vpn.resetRequest, email), resetCode);
+      };
+      enter(e, go);
+      draw(h('p', { class: 'sheet-msg', text: 'Пришлём код на почту: по нему можно задать новый пароль.' }), e, UI.btnGrid([UI.gbtn('Отмена', false, close), UI.gbtn('Получить код', true, go)]));
+    }
+    function resetCode() {
+      const c = field('Код из письма', 'text'), p = field('Новый пароль', 'password');
+      const go = () => {
+        if (!c.value.trim()) return bad('Введите код из письма');
+        if (p.value.length < 6) return bad('Пароль слишком короткий');
+        let signed = false;
+        task('Меняем пароль…', async () => { signed = await call(window.vpn.resetConfirm, email, c.value.trim(), p.value); }, () => { close(); toast(signed ? 'Пароль изменён' : 'Пароль изменён: войдите с новым'); });
+      };
+      enter(c, go); enter(p, go);
+      draw(h('p', { class: 'sheet-msg', text: `Код отправлен на ${email}` }), c, p, UI.btnGrid([UI.gbtn('Отмена', false, close), UI.gbtn('Сменить пароль', true, go)]),
+        resend(() => call(window.vpn.resetRequest, email)));
+    }
+    (start === 'reg' ? regStart : resetStart)();
+  });
+}
+
 function bind() {
   $('connect').addEventListener('click', toggleConnect);
   $('btn-settings').addEventListener('click', () => { screen = screen === 'settings' ? 'auto' : 'settings'; render(); });
   $('btn-back').addEventListener('click', () => { screen = 'auto'; render(); });
   $('btn-vpnset').addEventListener('click', () => { screen = 'vpn'; render(); });
-  $('btn-plans').addEventListener('click', () => { screen = screen === 'plans' ? 'auto' : 'plans'; render(); });
   $('btn-plansmain').addEventListener('click', () => { screen = 'plans'; render(); });
   $('btn-plans-back').addEventListener('click', () => { screen = 'auto'; render(); });
   $('pay-go').addEventListener('click', payNow);
@@ -600,13 +887,15 @@ function bind() {
   $('tg-reopen').addEventListener('click', () => call(window.vpn.tgReopen).catch(e => toast(e.message)));
   $('pane-mail').addEventListener('submit', e => { e.preventDefault(); loginWith(() => call(window.vpn.loginEmail, $('in-email').value, $('in-pass').value).then(() => { $('in-pass').value = ''; }), $('mail-go'), 'login-err'); });
   $('pane-url').addEventListener('submit', e => { e.preventDefault(); loginWith(() => call(window.vpn.manualUrl, $('in-url').value).then(() => { $('in-url').value = ''; }), $('url-go'), 'login-err'); });
+  $('mail-reg').addEventListener('click', () => authSheet('reg'));
+  $('mail-reset').addEventListener('click', () => authSheet('reset'));
   for (const id of ['btn-cabinet-login']) $(id).addEventListener('click', () => call(window.vpn.openCabinet).catch(e => toast(e.message)));
 
   $('core-btn').addEventListener('click', () => call(window.vpn.coreDownload).catch(e => toast(e.message)));
   $('btn-ping').addEventListener('click', () => call(window.vpn.pingAll).catch(e => toast(e.message)));
   $('btn-refresh').addEventListener('click', async () => { try { await call(window.vpn.refresh); toast('Список обновлён'); } catch (e) { toast(e.message); } });
 
-  const bool = { 'set-updauto': 'autoUpdate', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
+  const bool = { 'set-mask': 'maskLink', 'set-clip': 'clipClear', 'set-updauto': 'autoUpdate', 'set-auto': 'autostart', 'set-hidden': 'startHidden', 'set-autoconn': 'autoConnect', 'set-tray': 'closeToTray' };
   for (const [id, key] of Object.entries(bool)) $(id).addEventListener('change', e => saveSetting({ [key]: e.target.checked }));
 
   $('empty').appendChild(UI.emptyCard('Серверов нет', 'Для работы нужна действующая подписка.', 'Купить подписку', () => { plansTab = 1; planBodyKey = ''; screen = 'plans'; render(); }));
@@ -616,14 +905,16 @@ function bind() {
       show('logbox', logsOpen); show('logbtns', logsOpen);
       if (logsOpen) { const l = await call(window.vpn.logs); $('logbox').textContent = l.join('\n'); $('logbox').scrollTop = 1e9; }
     }),
+    UI.tile('SPEED', 'Скорость', Theme.c.green, speedSheet),
     UI.tile('USERS', 'Кабинет', Theme.c.violet, openCabinet),
     UI.tile('LOGOUT', 'Выйти', Theme.c.red, () => UI.confirmSheet('Выйти из аккаунта?', 'Сохранённая подписка будет удалена.', 'Выйти', async () => {
       try { await call(window.vpn.logout); screen = 'auto'; plansTab = -1; shopReset(); payNote = ''; payActive = false; payGen++; clearTimeout(payTimer); } catch (e) { toast(e.message); }
     }, { danger: true }))
-  ]));
+  ], 4));
   $('btn-copylog').addEventListener('click', () => call(window.vpn.copyLogs).then(() => toast('Журнал скопирован')));
 
   window.vpn.onState(s => { st = s; render(); });
+  window.vpn.onSpeed(sp => { if (st) { st.speed = sp; if (speedPaint) speedPaint(); } });
   window.vpn.onLog(line => {
     if (!logsOpen) return;
     const b = $('logbox'); const atEnd = b.scrollTop + b.clientHeight >= b.scrollHeight - 8;
@@ -662,7 +953,6 @@ function buildAppearance() {
   $('btn-settings').appendChild(Ic.icon('GEAR', 20));
   $('vpnset-ic').appendChild(Ic.icon('SLIDERS', 18));
   $('plansmain-ic').appendChild(Ic.icon('CROWN', 18));
-  $('btn-plans').appendChild(Ic.icon('CROWN', 20));
   $('connect-ic').appendChild(Ic.icon('POWER', 20));
   heroHold = Hero.holder(); $('hero-box').appendChild(heroHold);
   loginHold = Hero.holder(); $('login-hero').appendChild(loginHold);

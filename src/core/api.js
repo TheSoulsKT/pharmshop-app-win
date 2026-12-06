@@ -200,6 +200,31 @@ class VpnApi {
     this.saveSession(JSON.parse(r.text), r.cookies);
   }
 
+  // Адреса регистрации и сброса пароля выведены по адресам входа (как в VpnApi.kt). Если сервер ответит 404/405, ошибка покажет путь.
+  async registerRequest(email, password) {
+    await this.authPost(`${AUTH}/auth/register/request`, { email, password, slug: null }, `${BASE}/register`, true);
+  }
+
+  async registerConfirm(email, code, password) {
+    const r = await this.authPost(`${AUTH}/auth/register/confirm`, { email, code, password, slug: null }, `${BASE}/register`, false);
+    this.saveSession(JSON.parse(r.text), r.cookies);
+  }
+
+  async resetRequest(email) {
+    await this.authPost(`${AUTH}/auth/password/reset/request`, { email }, `${BASE}/reset`, true);
+  }
+
+  /** true — сайт сразу вошёл в аккаунт (токен сохранён), false — нужно войти с новым паролем. */
+  async resetConfirm(email, code, newPassword) {
+    const r = await this.authPost(`${AUTH}/auth/password/reset/confirm`, { email, code, new_password: newPassword }, `${BASE}/reset`, false);
+    let j;
+    try { j = JSON.parse(r.text); } catch (e) { return false; }
+    const s = j && (j.session || j);
+    if (!s || !s.access_token) return false;
+    this.saveSession(j, r.cookies);
+    return true;
+  }
+
   /** Капча сайта (ALTCHA, подбор по PBKDF2). Пустая строка — капча выключена. Каждая капча одноразовая. */
   async solveCaptcha(referer) {
     const r = await this.raw('GET', '/api/captcha/challenge', null, null, null, referer);
@@ -268,6 +293,62 @@ class VpnApi {
     const b = { provider };
     if (days != null) b.days = days;
     return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/renew`, JSON.stringify(b)));
+  }
+
+  // ---------- устройства, заморозка, ссылка, трафик, баланс, смена тарифа (порт VpnApi.kt) ----------
+
+  /** Устройства: id, hwid, name, os, model, os_version, ip, first_seen, last_seen. */
+  async devices(subId) { return JSON.parse(await this.authed('GET', `/api/client/subscriptions/${encodeURIComponent(subId)}/devices`)); }
+
+  /** Отключённые устройства: hwid, name, blocked_at. */
+  async deviceBlocks(subId) { return JSON.parse(await this.authed('GET', `/api/client/subscriptions/${encodeURIComponent(subId)}/device-blocks`)); }
+
+  /** Отключает устройство (оно попадает в список отключённых). deviceId — числовой id из devices(). */
+  async disconnectDevice(subId, deviceId) {
+    await this.authed('DELETE', `/api/client/subscriptions/${encodeURIComponent(subId)}/devices/${encodeURIComponent(deviceId)}`);
+  }
+
+  async unblockDevice(subId, hwid) {
+    await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/device-blocks/unblock`, JSON.stringify({ hwid }));
+  }
+
+  /** Новая ссылка подписки; старая перестаёт работать. В ответе: id, subscription_url, rotated_at. */
+  async rotateLink(subId) {
+    return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/rotate-link`, '{}'));
+  }
+
+  /** Замораживает подписку. В ответе: id, is_active, is_frozen, auto_renew_enabled, auto_renew_days. */
+  async freeze(subId) { return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/freeze`, '{}')); }
+
+  async unfreeze(subId) { return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/unfreeze`, '{}')); }
+
+  /** Пакеты докупки трафика: gb, total_display (копейки, с комиссией), currency. */
+  async trafficPacks(subId) {
+    const j = JSON.parse(await this.authed('GET', `/api/client/subscriptions/${encodeURIComponent(subId)}/traffic/packs`));
+    return j && Array.isArray(j.packs) ? j.packs : [];
+  }
+
+  /** Платёж за пакет трафика. В ответе: payment_id, invoice_url. */
+  async trafficIntent(subId, gb, provider) {
+    return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/traffic-intent`, JSON.stringify({ gb_amount: gb, provider })));
+  }
+
+  /** Пополнение баланса аккаунта; сумма в копейках. В ответе: payment_id, invoice_url. */
+  async topup(amountMinor, provider) {
+    return JSON.parse(await this.authed('POST', '/api/client/payments/topup', JSON.stringify({ amount_display_minor: amountMinor, provider })));
+  }
+
+  /** Профиль: balance_display_minor — баланс в копейках. */
+  async profile() { return JSON.parse(await this.authed('GET', '/api/client/me/profile')); }
+
+  /** Расчёт смены тарифа: charged_display_minor (доплата, копейки), enough_balance, remaining_days, devices, plan_name. */
+  async upgradeQuote(subId, newPlanUuid) {
+    return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/upgrade/quote`, JSON.stringify({ new_plan_uuid: newPlanUuid })));
+  }
+
+  /** Меняет тариф: доплата сразу списывается с баланса. В ответе: plan_uuid, devices, end_date, charged_display_minor. */
+  async upgrade(subId, newPlanUuid) {
+    return JSON.parse(await this.authed('POST', `/api/client/subscriptions/${encodeURIComponent(subId)}/upgrade`, JSON.stringify({ new_plan_uuid: newPlanUuid })));
   }
 
   /** Если сохранённая ссылка подписки больше не числится в кабинете (перевыпуск), берём ссылку действующей подписки. */

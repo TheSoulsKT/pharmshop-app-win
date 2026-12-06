@@ -234,6 +234,115 @@
     return ['🌐', t];
   }
 
+
+  // ---------- иконки серверов ----------
+  // Страна определяется по эмодзи-флагу в названии, по коду («DE», «NL-2») или по названию страны и города.
+  const COUNTRY_WORDS = [
+    ['DE', /герман|german|франкфурт|frankfurt|берлин|berlin|мюнхен|munich|nuremberg|нюрнберг|дюссельдорф/i],
+    ['NL', /нидерланд|netherland|голланд|holland|амстердам|amsterdam|роттердам/i],
+    ['FI', /финлянд|finland|хельсинки|helsinki/i],
+    ['SE', /швеци|sweden|стокгольм|stockholm/i],
+    ['NO', /норвеги|norway|осло|oslo/i],
+    ['DK', /дани[яи]|denmark|копенгаген|copenhagen/i],
+    ['US', /сша|\busa\b|united states|америк|america|нью-?йорк|new york|лос-?анджелес|los angeles|майами|miami|чикаго|chicago|даллас|dallas|ashburn|эшберн|сиэтл|seattle|сан-?хосе|san jose|атланта|atlanta/i],
+    ['GB', /великобритан|британи|united kingdom|англи|england|лондон|london|\buk\b|манчестер/i],
+    ['FR', /франци|france|париж|paris|марсель|marseille/i],
+    ['PL', /польш|poland|варшав|warsaw/i],
+    ['RU', /росси|russia|москв|moscow|санкт|петербург|\bспб\b|новосибирск|екатеринбург/i],
+    ['TR', /турци|turkey|türkiye|стамбул|istanbul|анкара/i],
+    ['KZ', /казахстан|kazakhstan|алматы|almaty|астана|astana/i],
+    ['UA', /украин|ukraine|киев|kyiv|kiev/i],
+    ['BY', /беларус|белорус|belarus|минск|minsk/i],
+    ['LV', /латви|latvia|рига|riga/i],
+    ['LT', /литв|lithuania|вильнюс|vilnius/i],
+    ['EE', /эстони|estonia|таллин|tallinn/i],
+    ['CH', /швейцар|switzerland|цюрих|zurich|женева|geneva/i],
+    ['AT', /австри|austria|вена|vienna/i],
+    ['CZ', /чехи|czech|прага|prague/i],
+    ['ES', /испани|spain|мадрид|madrid|барселона|barcelona/i],
+    ['IT', /итали|italy|милан|milan|рим\b|rome/i],
+    ['PT', /португал|portugal|лиссабон|lisbon/i],
+    ['RO', /румын|romania|бухарест|bucharest/i],
+    ['BG', /болгар|bulgaria|софия|sofia/i],
+    ['RS', /серби|serbia|белград|belgrade/i],
+    ['HU', /венгр|hungary|будапешт|budapest/i],
+    ['GR', /греци|greece|афины|athens/i],
+    ['IL', /израил|israel|тель-?авив|tel aviv/i],
+    ['AE', /оаэ|эмират|\buae\b|emirates|дубай|dubai/i],
+    ['GE', /грузи|georgia|тбилиси|tbilisi/i],
+    ['AM', /армени|armenia|ереван|yerevan/i],
+    ['AZ', /азербайджан|azerbaijan|баку|baku/i],
+    ['MD', /молдов|moldova|кишин/i],
+    ['JP', /япони|japan|токио|tokyo|осака|osaka/i],
+    ['KR', /коре[яи]|korea|сеул|seoul/i],
+    ['CN', /китай|china/i],
+    ['HK', /гонконг|hong ?kong/i],
+    ['TW', /тайван|taiwan/i],
+    ['SG', /сингапур|singapore/i],
+    ['IN', /инди[яи]|india|мумбаи|mumbai|дели\b|delhi/i],
+    ['CA', /канад|canada|торонто|toronto|монреаль|montreal/i],
+    ['BR', /бразили|brazil|сан-?паулу|sao paulo/i],
+    ['AR', /аргентин|argentina/i],
+    ['MX', /мексик|mexico/i],
+    ['AU', /австрали|australia|сидней|sydney|мельбурн|melbourne/i],
+    ['ID', /индонези|indonesia|джакарта|jakarta/i],
+    ['VN', /вьетнам|vietnam/i],
+    ['TH', /таиланд|thailand|бангкок|bangkok/i],
+    ['MY', /малайзи|malaysia/i],
+    ['UZ', /узбекистан|uzbekistan|ташкент|tashkent/i],
+    ['KG', /киргиз|kyrgyz|бишкек|bishkek/i],
+    ['IS', /исланди|iceland/i],
+    ['IE', /ирланди|ireland|дублин|dublin/i],
+    ['BE', /бельги|belgium|брюссель|brussels/i],
+    ['LU', /люксембург|luxembourg/i],
+    ['HR', /хорвати|croatia|загреб/i],
+    ['SK', /словаки|slovakia|братислава/i],
+    ['SI', /словени|slovenia|любляна/i],
+    ['CY', /кипр|cyprus/i],
+    ['MT', /мальт|malta/i],
+    ['ZA', /юар|south africa|йоханнесбург/i],
+    ['EG', /египет|egypt|каир/i]
+  ];
+  const CODES = new Set(COUNTRY_WORDS.map(x => x[0]));
+  /** Код страны («DE») по названию сервера или null. */
+  function countryOf(name) {
+    const t = String(name || '');
+    const cps = Array.from(t);
+    if (cps.length >= 2 && RI(cps[0].codePointAt(0)) && RI(cps[1].codePointAt(0))) {
+      return String.fromCharCode(cps[0].codePointAt(0) - 0x1F1E6 + 65, cps[1].codePointAt(0) - 0x1F1E6 + 65);
+    }
+    const m = t.match(/(?:^|[^A-Za-z])([A-Z]{2})(?=$|[^A-Za-z])/g);   // отдельное слово из двух заглавных букв: DE, NL-2, [FI] (строчное «in» страной не считаем)
+    if (m) {
+      for (const raw of m) {
+        let c = raw.replace(/[^A-Z]/g, '');
+        if (c === 'UK') c = 'GB';
+        if (CODES.has(c)) return c;
+      }
+    }
+    for (const [code, re] of COUNTRY_WORDS) if (re.test(t)) return code;
+    return null;
+  }
+  /** Круглая иконка сервера: флаг страны в кольце со свечением; для незнакомой страны — глобус. */
+  function serverIcon(name, size = 40) {
+    const code = countryOf(name);
+    const wrap = h('span', { class: 'sv-ic', style: { width: `${size}px`, height: `${size}px` } });
+    const globe = () => { wrap.textContent = ''; wrap.classList.add('globe'); wrap.appendChild(Ic.icon('GLOBE', Math.round(size * 0.56))); };
+    if (code) {
+      const img = h('img', { src: `flags/${code}.svg`, alt: '', draggable: 'false' });
+      img.addEventListener('error', globe);
+      wrap.appendChild(img);
+    } else globe();
+    return wrap;
+  }
+  /** Шкала качества связи по пингу: три полоски и число. ping: null — не мерили, <0 — нет ответа. */
+  function pingMeter(ping) {
+    const lvl = ping == null ? -1 : ping < 0 ? 0 : ping < 120 ? 3 : ping < 300 ? 2 : 1;
+    const cls = ping == null ? '' : ping < 0 ? 'bad' : ping < 120 ? 'good' : ping < 300 ? 'mid' : 'bad';
+    const bars = h('span', { class: 'sv-bars' }, [1, 2, 3].map(i => h('i', { class: i <= lvl ? 'on' : '' })));
+    const txt = h('span', { class: 'sv-ms', text: ping == null ? '' : ping < 0 ? 'нет ответа' : `${ping} мс` });
+    return h('span', { class: 'sv-ping ' + cls, title: ping == null ? 'Пинг ещё не проверен' : '' }, bars, txt);
+  }
+
   // ---------- кольцо дней ----------
   function daysRing(color, left, total, word) {
     const frac = total <= 0 ? 0 : Math.max(0, Math.min(1, left / total));
@@ -384,7 +493,7 @@
 
   window.UI = {
     h, $, toast, sheet, sheetOpen, confirmSheet, gbtn, btnGrid, chip, btn, primary, switchRow, segmented, tabs, label, tile, grid,
-    emptyCard, flag, splitName, daysRing, gradBar, catHero,
+    emptyCard, flag, splitName, countryOf, serverIcon, pingMeter, daysRing, gradBar, catHero,
     fmt: { plural, days, daysWord, devices, date, dateTime, gb, planName, rub }
   };
 })();

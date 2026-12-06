@@ -13,7 +13,6 @@
 <header>
   <div class="brand"><img class="dot" src="logo.png" alt="" width="28" height="28" draggable="false">PharmShop VPN</div>
   <div class="hdr-actions">
-    <button id="btn-plans" class="icon-btn" title="Подписки" aria-label="Подписки"></button>
     <button id="btn-settings" class="icon-btn" title="Настройки" aria-label="Настройки"></button>
   </div>
 </header>
@@ -40,7 +39,10 @@
       <label>Почта<input id="in-email" type="email" autocomplete="username" spellcheck="false"></label>
       <label>Пароль<input id="in-pass" type="password" autocomplete="current-password"></label>
       <button id="mail-go" type="submit" class="btn primary wide">Войти</button>
-      <p class="hint">Регистрация и сброс пароля — на сайте личного кабинета.</p>
+      <div class="row between mail-links">
+        <button id="mail-reg" type="button" class="link">Регистрация</button>
+        <button id="mail-reset" type="button" class="link">Забыли пароль?</button>
+      </div>
     </form>
 
     <form class="pane" id="pane-url" hidden>
@@ -138,6 +140,9 @@
     <label class="check"><input type="checkbox" id="set-hidden"><span>Запускать свёрнутым в трей</span></label>
     <label class="check"><input type="checkbox" id="set-autoconn"><span>Подключаться при запуске</span></label>
     <label class="check"><input type="checkbox" id="set-tray"><span>Крестик сворачивает в трей</span></label>
+    <div class="sec-title">Защита</div>
+    <label class="check"><input type="checkbox" id="set-mask"><span>Прятать ссылку подписки <small>Показывается только после нажатия на неё</small></span></label>
+    <label class="check"><input type="checkbox" id="set-clip"><span>Очищать буфер обмена после копирования ссылки <small>Через минуту</small></span></label>
     <div id="set-err" class="err" hidden></div>
     <hr>
     <div id="set-tiles"></div>

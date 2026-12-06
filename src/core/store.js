@@ -8,6 +8,7 @@ const DEFAULTS = {
   socksPort: 10808, httpPort: 10809,
   adBlock: false, mux: false, allowLan: false, fragStrong: false, autoBest: false, logLevel: 'warning', customDirect: '',
   autostart: false, startHidden: false, autoConnect: false, closeToTray: true, autoUpdate: true,
+  maskLink: false, clipClear: false,
   server: '', subUrl: '', subRaw: '', subAt: 0, hwid: '', refreshEnc: '', vpnPay: ''
 };
 

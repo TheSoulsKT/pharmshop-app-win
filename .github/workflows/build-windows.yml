@@ -1,0 +1,129 @@
+name: Build Windows (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      xray_tag:
+        description: "Тег Xray-core (например v25.1.1). Пусто — последний релиз"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Ядро Xray берём из официального релиза XTLS/Xray-core.
+      # Чтобы сборка была воспроизводимой, укажите тег в запуске вручную и впишите XRAY_SHA256 ниже:
+      # сумма печатается в лог («xray zip sha256: …»). Пока XRAY_SHA256 пуст, проверяется только сумма из .dgst релиза.
+      - name: Download Xray-core
+        shell: pwsh
+        env:
+          XRAY_TAG: ${{ github.event.inputs.xray_tag }}
+          XRAY_SHA256: ""
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:XRAY_TAG
+          if (-not $tag) {
+            $tag = (Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } "https://api.github.com/repos/XTLS/Xray-core/releases/latest").tag_name
+          }
+          Write-Host "Xray-core: $tag"
+          $base = "https://github.com/XTLS/Xray-core/releases/download/$tag"
+          Invoke-WebRequest "$base/Xray-windows-64.zip" -OutFile xray.zip
+          $actual = (Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
+          Write-Host "xray zip sha256: $actual"
+          if ($env:XRAY_SHA256) {
+            if ($actual -ne $env:XRAY_SHA256.ToLower()) { throw "Сумма $actual не совпала с XRAY_SHA256" }
+          }
+          try {
+            Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -OutFile xray.dgst
+            $m = [regex]::Match((Get-Content xray.dgst -Raw), "(?im)^\s*SHA2?-?256\s*=\s*([0-9a-f]{64})")
+            if ($m.Success) {
+              if ($m.Groups[1].Value.ToLower() -ne $actual) { throw "Сумма архива не совпала с .dgst релиза" }
+              Write-Host "Сумма совпала с .dgst релиза"
+            } else { Write-Warning ".dgst не содержит SHA-256, проверка пропущена" }
+          } catch [System.Net.WebException] { Write-Warning ".dgst недоступен, проверка по нему пропущена" }
+          Expand-Archive xray.zip -DestinationPath xray-tmp -Force
+          New-Item -ItemType Directory -Force resources/xray | Out-Null
+          Copy-Item xray-tmp/xray.exe, xray-tmp/geoip.dat, xray-tmp/geosite.dat resources/xray/ -Force
+          if (Test-Path xray-tmp/LICENSE) { Copy-Item xray-tmp/LICENSE resources/xray/LICENSE-Xray -Force }
+          & resources/xray/xray.exe version
+
+      # Режим TUN: tun2socks (виртуальный адаптер) и wintun.dll (драйвер уровня WireGuard).
+      # Подлинность wintun.dll проверяется по цифровой подписи (издатель WireGuard LLC), tun2socks — берётся из последнего релиза.
+      - name: Download tun2socks and wintun
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } "https://api.github.com/repos/xjasonlyu/tun2socks/releases/latest"
+          Write-Host "tun2socks: $($rel.tag_name)"
+          $asset = $rel.assets | Where-Object { $_.name -eq "tun2socks-windows-amd64.zip" } | Select-Object -First 1
+          if (-not $asset) { throw "В релизе tun2socks нет tun2socks-windows-amd64.zip" }
+          Invoke-WebRequest $asset.browser_download_url -OutFile t2s.zip
+          Write-Host "tun2socks zip sha256: $((Get-FileHash t2s.zip -Algorithm SHA256).Hash.ToLower())"
+          Expand-Archive t2s.zip -DestinationPath t2s-tmp -Force
+          $exe = Get-ChildItem t2s-tmp -Recurse -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "В архиве tun2socks нет exe" }
+          Copy-Item $exe.FullName resources/xray/tun2socks.exe -Force
+
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wintun-tmp -Force
+          $dll = "wintun-tmp/wintun/bin/amd64/wintun.dll"
+          $sig = Get-AuthenticodeSignature $dll
+          Write-Host "wintun.dll: $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*WireGuard*") { throw "Подпись wintun.dll не прошла проверку" }
+          Copy-Item $dll resources/xray/wintun.dll -Force
+
+      - name: Check bundled core files
+        shell: pwsh
+        run: |
+          foreach ($f in "xray.exe","geoip.dat","geosite.dat","tun2socks.exe","wintun.dll") {
+            if (-not (Test-Path "resources/xray/$f")) { throw "Нет resources/xray/$f - сборка без него не имеет смысла" }
+          }
+          Get-ChildItem resources/xray | Format-Table Name, Length
+
+      # версия приложения берётся из тега: иначе установленные копии не увидят обновление
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: npm version ("${{ github.ref_name }}".TrimStart("v")) --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Test
+        run: npm test
+
+      - name: Build installer and portable .exe
+        run: npm run dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmShopVPN-windows
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
