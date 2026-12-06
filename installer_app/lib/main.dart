@@ -161,8 +161,10 @@ class _SetupPageState extends State<SetupPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.zero,
+    // Material нужен как предок всего текста: без него Flutter рисует жёлтое двойное подчёркивание (стиль «нет Material»).
+    return Material(
+      type: MaterialType.transparency,
+      textStyle: const TextStyle(fontFamily: 'Segoe UI', color: Colors.white, decoration: TextDecoration.none),
       child: Container(
         decoration: BoxDecoration(
           color: _bg,

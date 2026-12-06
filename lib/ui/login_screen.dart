@@ -111,11 +111,13 @@ class _LoginScreenState extends State<LoginScreen> {
         constraints: const BoxConstraints(maxWidth: 440),
         child: ListView(padding: const EdgeInsets.fromLTRB(22, 10, 22, 28), children: [
           const HeroHolder(spec: HeroSpec(cs: 2, title: 'Войдите в VPN', sub: 'Через Telegram, по почте или просто по ключу подписки')),
+          if (tab != 2) _keyCard(t),
+          if (tab != 2) const SizedBox(height: 14),
           Glass(
             radius: 16,
             padding: const EdgeInsets.all(4),
             child: Row(children: [
-              for (final e in const [(0, 'Telegram'), (1, 'Почта'), (2, 'Ключ')])
+              for (final e in const [(0, 'Telegram'), (1, 'Почта'), (2, 'По ключу')])
                 Expanded(
                   child: GestureDetector(
                     onTap: () {
@@ -140,19 +142,46 @@ class _LoginScreenState extends State<LoginScreen> {
           if (tab == 1) _mailPane(c),
           if (tab == 2) _urlPane(c, t),
           ErrBox(err),
-          if (tab != 2)
-            Center(
-              child: LinkBtn('Есть ключ подписки? Войти без регистрации', onTap: () {
-                _stopTg();
-                setState(() {
-                  tab = 2;
-                  err = '';
-                });
-              }),
-            ),
           const SizedBox(height: 8),
           Center(child: LinkBtn('Открыть личный кабинет на сайте', onTap: () => guard(context, c.openCabinet))),
         ]),
+      ),
+    );
+  }
+
+  /// Крупная карточка: войти без регистрации, просто вставив ключ подписки.
+  Widget _keyCard(AppTheme t) {
+    final r = BorderRadius.circular(18 * kCorner);
+    return GestureDetector(
+      onTap: () {
+        _stopTg();
+        setState(() {
+          tab = 2;
+          err = '';
+        });
+      },
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+          decoration: BoxDecoration(
+            borderRadius: r,
+            gradient: LinearGradient(colors: [t.accent.withOpacity(.22), t.accent.withOpacity(.08)]),
+            border: Border.all(color: t.accent, width: 1.5),
+          ),
+          child: Row(children: [
+            Container(width: 42, height: 42, decoration: BoxDecoration(color: t.accent, borderRadius: BorderRadius.circular(13 * kCorner)), child: Icon(Icons.vpn_key_rounded, color: t.onAccent)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Есть ключ подписки?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: t.text)),
+                const SizedBox(height: 2),
+                Text('Войти без регистрации: вставьте свой ключ или ключ PharmShop', style: TextStyle(fontSize: 12.5, height: 1.3, color: t.mute)),
+              ]),
+            ),
+            Icon(Icons.chevron_right_rounded, color: t.accent),
+          ]),
+        ),
       ),
     );
   }

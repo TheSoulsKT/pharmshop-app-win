@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:pharmshop_vpn/services/config.dart';
 import 'package:pharmshop_vpn/services/fetchcore.dart';
+import 'package:pharmshop_vpn/services/http_util.dart';
 import 'package:pharmshop_vpn/services/models.dart';
 import 'package:pharmshop_vpn/services/ping.dart';
 import 'package:pharmshop_vpn/services/shop.dart' as shop;
@@ -205,6 +206,7 @@ class VpnController extends ChangeNotifier {
       _isAdmin = v;
       _push();
     }));
+    httpProxyProvider = () => _status == VpnStatus.connected && _activeMode == VpnMode.system ? 'PROXY 127.0.0.1:${store.integer('httpPort')}' : '';
     xray.onLine = (l) => _log('xray', l);
     xray.onExit = (code, expected) async {
       if (expected) return;

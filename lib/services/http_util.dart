@@ -8,9 +8,16 @@ import 'package:pharmshop_vpn/services/models.dart';
 
 /// Сбой сети (таймаут, обрыв, нет связи). Ответы сервера с кодом ошибки сюда не попадают.
 class NetError extends AppError {
-  NetError(super.message, {this.timeout = false});
+  NetError(super.message, {this.timeout = false, this.handshake = false});
   final bool timeout;
+
+  /// Не удалось установить TLS-соединение (обрыв при рукопожатии: чаще всего блокировка провайдером).
+  final bool handshake;
 }
+
+/// Прокси для запросов к нашему API в формате findProxy («PROXY 127.0.0.1:10809») или пустая строка — напрямую.
+/// Контроллер отдаёт прокси, когда VPN включён в режиме системного прокси: так кабинет и тарифы доступны, даже если провайдер режет прямое соединение.
+String Function()? httpProxyProvider;
 
 class HttpResp {
   HttpResp(this.code, this.text, this.cookies, this.headers);
@@ -22,14 +29,41 @@ class HttpResp {
   final Map<String, String> headers;
 }
 
+/// Запрос с повторами: обрыв TLS-рукопожатия чаще всего временный. Через прокси VPN (если включён) пробуем в первую очередь.
+/// POST повторяем только при обрыве рукопожатия: запрос тогда ещё не отправлен, дубля не будет.
 Future<HttpResp> httpRequest({
   String method = 'GET',
+  required String url,
+  Map<String, String> headers = const {},
+  Object? body,
+  Duration timeout = const Duration(seconds: 20),
+}) async {
+  final proxy = httpProxyProvider?.call() ?? '';
+  final plan = <String>[if (proxy.isNotEmpty) proxy, '', ''];
+  NetError? last;
+  for (var i = 0; i < plan.length; i++) {
+    try {
+      return await _requestOnce(method: method, url: url, headers: headers, body: body, timeout: timeout, proxy: plan[i]);
+    } on NetError catch (e) {
+      last = e;
+      final retry = e.handshake || (method == 'GET' && !e.timeout);
+      if (!retry || i == plan.length - 1) rethrow;
+      await Future<void>.delayed(Duration(milliseconds: 500 * (i + 1)));
+    }
+  }
+  throw last!;
+}
+
+Future<HttpResp> _requestOnce({
+  String method = 'GET',
+  String proxy = '',
   required String url,
   Map<String, String> headers = const {},
   Object? body, // String или List<int>
   Duration timeout = const Duration(seconds: 20),
 }) async {
   final client = HttpClient()..connectionTimeout = timeout;
+  if (proxy.isNotEmpty) client.findProxy = (_) => proxy;
   try {
     final req = await client.openUrl(method, Uri.parse(url)).timeout(timeout);
     req.followRedirects = false;
@@ -58,7 +92,7 @@ Future<HttpResp> httpRequest({
   } on SocketException catch (e) {
     throw NetError('Нет связи с сервером: ${e.message}');
   } on HandshakeException catch (e) {
-    throw NetError('Ошибка защищённого соединения: ${e.message}');
+    throw NetError('Не удалось установить защищённое соединение (${e.message}). Похоже, провайдер блокирует адрес сервиса: включите VPN по ключу или смените сеть и повторите.', handshake: true);
   } on HttpException catch (e) {
     throw NetError('Ошибка соединения: ${e.message}');
   } finally {
